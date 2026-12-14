@@ -25,6 +25,7 @@ use std::path::Path;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
+    game_runtime::voile::require_engine_patch();
     let out = Stdout;
     let status = match run(&out) {
         Ok(()) => 0,
@@ -103,20 +104,23 @@ fn status(places: &Places, store: &dyn CredentialStore) -> Event {
         Err(_) => (None, "unavailable"),
     };
     let locations = places.locations();
+    let root = Path::new(&locations.voile);
+    let inspection = game_runtime::voile::inspect(root);
     Event::Status {
         version: VERSION,
         library: places.library.to_string_lossy().into_owned(),
         account,
         keychain,
         voile: events::Voile {
-            prereleases: game_runtime::voile::takes_prereleases(Path::new(&locations.voile)),
-            keyboard_layout: game_runtime::voile::keyboard(Path::new(&locations.voile))
-                .map(game_runtime::voile::engine_patch::Keyboard::name),
-            engine_files: engine::files(Path::new(&locations.voile)),
-            installed: obelisk_bridge::installed_voile_release(locations),
+            prereleases: game_runtime::voile::takes_prereleases(root),
+            keyboard_layout: inspection.keyboard.map(game_runtime::voile::engine_patch::Keyboard::name),
+            engine_files: inspection.files.map(engine::files),
+            installed: inspection.installed,
+            supported: &game_runtime::voile::release().version,
+            available_but_unsupported: game_runtime::voile::available_but_unsupported(root),
         },
         helpers: places.helpers(),
-        play_options: arguments::PLAY_OPTIONS,
+        play_options: arguments::play_options(inspection.host_features),
     }
 }
 
@@ -165,8 +169,9 @@ mod tests {
         assert_eq!(told["voile"]["prereleases"], false);
         assert_eq!(told["voile"]["keyboard_layout"], serde_json::Value::Null);
         assert_eq!(told["helpers"]["found"], false);
-        let options = ["--steam-id", "--render-percent", "--no-saved-arguments", "--free-pointer", "--shared-textures"];
+        let options = ["--steam-id", "--render-percent", "--no-saved-arguments"];
         assert_eq!(told["play_options"], serde_json::json!(options));
+        assert_eq!(arguments::play_options(true), arguments::PLAY_OPTIONS);
         assert!(!line.contains("secret-refresh-token"));
         assert!(
             !places.library.exists(),

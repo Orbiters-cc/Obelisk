@@ -83,7 +83,31 @@ fn built_in() -> &'static BuiltIn {
 /// The release Obelisk was built with, which Transfers and launches install
 /// until they read a feed.
 pub fn release() -> &'static Release {
-    &built_in().release
+    PINNED.get().unwrap_or(&built_in().release)
+}
+
+static PINNED: OnceLock<Release> = OnceLock::new();
+
+pub fn require_engine_patch() {
+    PINNED.get_or_init(|| {
+        let archive: Release = serde_json::from_str(include_str!("../cli-voile-release.json"))
+            .expect("checked-in CLI archive");
+        assert_eq!(archive.version, engine_patch::release());
+        archive
+    });
+}
+
+pub(crate) fn pinned() -> bool {
+    PINNED.get().is_some()
+}
+
+pub fn available_but_unsupported(root: &Path) -> Vec<String> {
+    let supported = numbers(engine_patch::release());
+    feed::offered(root)
+        .into_iter()
+        .filter(|entry| entry.withdrawn.is_none() && numbers(&entry.release.version) > supported)
+        .map(|entry| entry.release.version)
+        .collect()
 }
 
 /// What Obelisk relies on in a runtime, as Voile's `CONTRACT` counts it:
@@ -152,7 +176,24 @@ fn is_release(runtime: &Path) -> bool {
 /// Whether `runtime` holds the Wine of `release`, as its runtime.json names
 /// it.
 fn holds(runtime: &Path, release: &str) -> bool {
-    has_wine(runtime) && version(runtime).as_deref() == Some(release)
+    has_wine(runtime)
+        && manifest(runtime).is_some_and(|info| info.version == release && (!pinned() || info.contract == contract()))
+}
+
+fn supported(runtime: &Path) -> bool {
+    runtime.file_name().is_some_and(|name| name == engine_patch::release())
+        && manifest(runtime).is_some_and(|info| info.version == engine_patch::release() && info.contract == contract())
+}
+
+pub fn unsupported_installation(root: &Path) -> Option<String> {
+    if is_development(root) || supported(&root.join(engine_patch::release())) {
+        return None;
+    }
+    fs::read_dir(root).ok()?.flatten()
+        .map(|entry| entry.path())
+        .filter(|path| is_release(path))
+        .filter_map(|path| version(&path))
+        .max_by_key(|name| numbers(name))
 }
 
 /// The Linux engine's runtime in `root`: the development runtime's, else the
@@ -174,7 +215,7 @@ pub fn linux_runtime(root: &Path) -> Option<PathBuf> {
 /// Whether the runtime Windows games run in is the one install-dev.sh put
 /// there, which no release replaces.
 pub fn is_development(root: &Path) -> bool {
-    development(root).is_some()
+    development(root).is_some() || has_engine(&root.join(DEVELOPMENT).join(LINUX))
 }
 
 /// What each of this build's engine files is in the Linux engine of the Voile in `root`: `voile`, `ours` or `other`.
@@ -195,6 +236,36 @@ const ENGINE: [&str; 2] = ["engine/fexdarwin-run", "wine/bin/wine"];
 
 fn has_engine(runtime: &Path) -> bool {
     runtime.join(ENGINE[0]).is_file() && runtime.join(ENGINE[1]).exists()
+}
+
+pub(crate) fn development_engine(runtime: &Path) -> bool {
+    runtime.ends_with("current/linux")
+}
+
+pub struct Inspection {
+    pub installed: Option<String>,
+    pub keyboard: Option<engine_patch::Keyboard>,
+    pub files: Option<Vec<(String, &'static str)>>,
+    pub host_features: bool,
+}
+
+pub fn inspect(root: &Path) -> Inspection {
+    let lock = engine_patch::inspect(root);
+    let unsupported = unsupported_installation(root);
+    let linux = linux_runtime(root).or_else(|| {
+        let folder = root.join(unsupported.as_ref()?).join(LINUX);
+        folder.is_dir().then_some(folder)
+    });
+    let (keyboard, files) = linux.as_deref().map(engine_patch::snapshot).unzip();
+    let host_features = lock.is_some() && keyboard == Some(engine_patch::Keyboard::Mac)
+        && linux.as_deref().is_some_and(|path| path.parent().is_some_and(supported)
+            && lacking(path, crate::wine::Engine::Linux, crate::wine::Graphics::Dxmt).is_empty());
+    Inspection {
+        installed: installed_release(root).or(unsupported),
+        keyboard,
+        files,
+        host_features,
+    }
 }
 
 /// The Voile release Windows games run in now, as its runtime.json names it.
@@ -278,6 +349,10 @@ fn is_beta(version: &str) -> bool {
 /// names, of Obelisk's contract, that `offer` does not leave. Whatever it lost,
 /// its Wine too, is for whoever starts a game there to tell ([`lacking`]).
 fn newest(root: &Path, offer: &Offer) -> Option<(Vec<u64>, PathBuf)> {
+    if let Some(archive) = PINNED.get() {
+        let runtime = root.join(&archive.version);
+        return supported(&runtime).then_some((numbers(&archive.version)?, runtime));
+    }
     fs::read_dir(root)
         .ok()?
         .flatten()
@@ -341,6 +416,9 @@ impl Offer {
     /// The release Obelisk wants: the newest it runs, else the one it was
     /// built with.
     fn wanted(&self) -> Release {
+        if let Some(archive) = PINNED.get() {
+            return archive.clone();
+        }
         self.runnable()
             .max_by(|a, b| a.0.cmp(&b.0))
             .map_or_else(|| release().clone(), |(_, newest)| newest.release.clone())
@@ -430,6 +508,9 @@ impl Install {
     /// release Obelisk was built with, stands in for the feed and the
     /// download.
     pub async fn run(&self, root: &Path, archive: Option<&Path>) -> Result<PathBuf, Failure> {
+        if let Some(release) = PINNED.get() {
+            return self.install(root, release, archive).await;
+        }
         let release = match archive {
             Some(_) => release().clone(),
             None => {
@@ -446,6 +527,9 @@ impl Install {
     /// whole release is there, checked; a game that runs in it stops this
     /// (`InUse`). The development runtime is not a release: it is left.
     pub async fn repair(&self, root: &Path, archive: Option<&Path>) -> Result<PathBuf, Failure> {
+        if let Some(release) = PINNED.get() {
+            return self.put(root, release, archive, true).await;
+        }
         if archive.is_none() {
             self.cancellable(feed::refresh(root)).await?;
         }
@@ -499,7 +583,7 @@ impl Install {
         let replaces = fs::symlink_metadata(&destination).is_ok();
         let (runtime, folder) = (destination.clone(), root.to_owned());
         blocking(move || {
-            if replaces {
+            if replaces || pinned() {
                 engine_patch::Replacing::hold(&runtime)?.ok_or(Failure::InUse)?;
             }
             // Nothing is laid on a disk no repair could be made on.
@@ -537,7 +621,11 @@ impl Install {
                 held
             } else {
                 use rustix::fs::{CWD, RenameFlags, renameat_with};
-                let held = engine_patch::Replacing::free(&destination)?.ok_or(Failure::InUse)?;
+                let held = if pinned() {
+                    engine_patch::Replacing::hold(&destination)?
+                } else {
+                    engine_patch::Replacing::free(&destination)?
+                }.ok_or(Failure::InUse)?;
                 renameat_with(CWD, &runtime, CWD, &destination, RenameFlags::NOREPLACE)
                     .map_err(std::io::Error::from)?;
                 if let Err(failure) = whole(&destination, &release, &members) {
@@ -793,7 +881,8 @@ pub fn remove_replaced(root: &Path) {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned());
     let replaced = |name: &str| {
-        name != DEVELOPMENT
+        (!pinned() || numbers(name).is_some())
+            && name != DEVELOPMENT
             && Some(name) != kept.as_deref()
             && name != feed::KEPT
             && name != feed::PRERELEASES

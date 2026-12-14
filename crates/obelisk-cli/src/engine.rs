@@ -12,13 +12,20 @@ use std::{path::Path, time::Instant};
 
 /// What each engine file of this build is in the Linux engine of the Voile
 /// in `root`, as events tell it.
-pub fn files(root: &Path) -> Option<Vec<EngineFile>> {
-    voile::engine_files(root).map(|files| {
-        files
-            .into_iter()
-            .map(|(path, state)| EngineFile { path, state })
-            .collect()
-    })
+pub fn files(files: Vec<(String, &'static str)>) -> Vec<EngineFile> {
+    files.into_iter().map(|(path, state)| EngineFile { path, state }).collect()
+}
+
+pub fn announce_switch(places: &Places, out: &dyn Sink) {
+    if let Some(from) = voile::unsupported_installation(Path::new(&places.locations().voile)) {
+        out.emit(Event::EngineRepairing {
+            from: Some(from),
+            to: &voile::release().version,
+            bytes_done: 0,
+            bytes_total: voile::release().size,
+            fraction: Some(0.0),
+        });
+    }
 }
 
 /// `archive` stands in for the feed and the download, in tests.
@@ -37,6 +44,7 @@ pub async fn repair(
             "A development runtime is in place: no release is installed over it.",
         ));
     }
+    let from = voile::unsupported_installation(root).or_else(|| voile::installed_release(root));
     let install = Install::new();
     let throttle = Throttle::default();
     let mut run = Box::pin(install.repair(root, archive));
@@ -44,6 +52,8 @@ pub async fn repair(
         let (bytes_done, bytes_total) = install.progress();
         if throttle.passes("voile", Instant::now()) {
             out.emit(Event::EngineRepairing {
+                from: from.clone(),
+                to: &voile::release().version,
                 bytes_done,
                 bytes_total,
                 fraction: fraction(bytes_done, bytes_total),
@@ -54,15 +64,16 @@ pub async fn repair(
             () = tokio::time::sleep(crate::events::PACE) => {}
         }
     };
-    done.map_err(|failure| Failure::engine(VOILE_FAILED, failure.to_string()))?;
-    let Some(linux) = voile::linux_runtime(root) else {
+    let release = done.map_err(|failure| Failure::engine(VOILE_FAILED, failure.to_string()))?;
+    let linux = release.join("linux");
+    if !linux.is_dir() {
         return Err(Failure::new(
             VOILE_FAILED,
             "The release laid carries no Linux engine.",
         ));
     };
     // Ours go in at once, so that what is told is what the next launch finds.
-    let (keyboard, _held) = tokio::task::spawn_blocking(move || engine_patch::apply(&linux))
+    let (keyboard, held) = tokio::task::spawn_blocking(move || engine_patch::apply(&linux))
         .await
         .map_err(|_| Failure::new(VOILE_FAILED, "The engine's files were not checked."))?
         .map_err(|refused| {
@@ -72,8 +83,10 @@ pub async fn repair(
     out.emit(Event::EngineRepaired {
         voile: voile::installed_release(root),
         keyboard_layout: keyboard.name(),
-        engine_files: files(root).unwrap_or_default(),
+        engine_files: files(voile::engine_files(root).unwrap_or_default()),
     });
+    drop(held);
+    voile::remove_replaced(root);
     Ok(())
 }
 

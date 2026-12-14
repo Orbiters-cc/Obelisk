@@ -250,6 +250,18 @@ pub fn ask_host_features(asked: HostFeatures) -> bool {
 /// What `ask_host_features` was given.
 static ASKED: OnceLock<HostFeatures> = OnceLock::new();
 
+static ENABLED: OnceLock<HostFeatures> = OnceLock::new();
+
+pub(crate) fn prepared_host_features(features: HostFeatures) {
+    if ASKED.get().is_some() {
+        let _ = ENABLED.set(features);
+    }
+}
+
+pub fn enabled_host_features() -> HostFeatures {
+    ENABLED.get().copied().unwrap_or_default()
+}
+
 /// Whether `ignore_saved_arguments` was called.
 static IGNORE_SAVED: OnceLock<()> = OnceLock::new();
 

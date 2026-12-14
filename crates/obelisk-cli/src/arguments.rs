@@ -33,8 +33,8 @@ Commands:
   steam running                       List the live Game sessions
   steam quit <app_id> [--session <id>] [--force] [--wait <seconds>]
                                       Ask a running game to end
-  engine repair                       Install the Voile release in place again, checked
-  settings prereleases on|off         Take Voile's pre-releases too, or not
+  engine repair                       Reinstall the supported Voile release and engine patch
+  settings prereleases on|off         Save the preference; the engine release stays pinned
 
 Options:
   --library <dir>   Where games, runtimes and sessions are kept
@@ -54,6 +54,10 @@ pub const PLAY_OPTIONS: &[&str] = &[
     "--free-pointer",
     "--shared-textures",
 ];
+
+pub fn play_options(patched: bool) -> &'static [&'static str] {
+    if patched { PLAY_OPTIONS } else { &PLAY_OPTIONS[..3] }
+}
 
 /// One invocation: where it works, and what it does.
 #[derive(Clone, Debug, PartialEq, Eq)]

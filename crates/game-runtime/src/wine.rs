@@ -473,12 +473,21 @@ fn prepare<S: Storefront>(
 /// its runtimes under way.
 fn admit(locations: &crate::Locations) -> Result<Admitted, Error> {
     if !locations.voile.is_dir() {
-        return Err(Error::WineUnavailable);
+        return Err(unavailable(&locations.voile));
     }
     Admitted::launch(&locations.voile).map_err(|refused| {
         eprintln!("engine: not started: {refused}");
         Error::EngineFiles(refused.into())
     })
+}
+
+fn unavailable(root: &Path) -> Error {
+    if !crate::voile::pinned() {
+        return Error::WineUnavailable;
+    }
+    let release = root.join(&crate::voile::release().version);
+    let refused = crate::voile::engine_patch::Incoherent::missing(&release, vec!["runtime.json".to_owned()]);
+    Error::EngineFiles(refused.into())
 }
 
 /// Refuses a runtime that lacks, or has damaged, a file `config`'s game cannot
@@ -633,9 +642,13 @@ impl Installation {
         // Before its runtime is picked: none is replaced or removed from here
         // on, until the game has exited.
         let admitted = admit(locations)?;
-        let config = self.runtime(locations)?;
+        let mut config = self.runtime(locations)?;
+        if crate::voile::development_engine(&config.runtime) {
+            config.settings.host = Default::default();
+        }
         let target = self.settings.started(&self.install, target);
         let pin = prepare(&config, locations, &self.install, &target, storefront, admitted)?;
+        crate::launch_settings::prepared_host_features(config.settings.host);
         Ok(Ready { config, pin: Some(pin) })
     }
 
@@ -643,7 +656,7 @@ impl Installation {
     fn runtime(&self, locations: &crate::Locations) -> Result<Config, Error> {
         let runtime = self.settings.engine.adapter().runtime(&locations.voile);
         Ok(Config {
-            runtime: runtime.ok_or(Error::WineUnavailable)?,
+            runtime: runtime.ok_or_else(|| unavailable(&locations.voile))?,
             prefix: self.prefix.clone(),
             log: self.log.clone(),
             settings: self.settings.clone(),

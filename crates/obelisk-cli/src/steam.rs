@@ -413,6 +413,7 @@ impl Steam<'_> {
             name: details.name,
             language,
         };
+        crate::engine::announce_switch(self.places, self.out);
         installations.install(offer, Some(GamePlatform::Windows));
         let follow = Install::new(app_id);
         let mut state = installations.state();
@@ -532,7 +533,7 @@ impl Steam<'_> {
         if host != HostFeatures::default() {
             game_runtime::launch_settings::ask_host_features(host);
         }
-        let directory = installed.directory.clone();
+        crate::engine::announce_switch(self.places, self.out);
         installations.launch(installed.id.clone());
         let admitted = installations.state();
         if admitted.launch_game.as_deref() != Some(&game) && admitted.report.is_none() {
@@ -552,9 +553,9 @@ impl Steam<'_> {
             for step in steps {
                 match step {
                     PlayStep::Tell(event) => {
-                        // By the profile its launch refreshed first.
                         if host != HostFeatures::default() && matches!(event, Event::Starting { .. }) {
-                            self.tell(self.host_features(app_id, &directory));
+                            let HostFeatures { free_pointer, shared_textures } = game_runtime::launch_settings::enabled_host_features();
+                            self.tell(Event::HostFeatures { app_id, free_pointer, shared_textures });
                         }
                         self.tell(event);
                     }
@@ -595,15 +596,6 @@ impl Steam<'_> {
         };
         session.shutdown();
         outcome
-    }
-
-    /// What the launch of `app_id`, installed in `directory`, is given of
-    /// what it asked the engine's host programs for: its own settings.
-    fn host_features(&self, app_id: u32, directory: &str) -> Event {
-        let game = game_runtime::profile::Game::Steam { app_id };
-        let view = game_runtime::launch_settings::of(&self.places.library, game, Path::new(directory), None);
-        let HostFeatures { free_pointer, shared_textures } = view.settings.host;
-        Event::HostFeatures { app_id, free_pointer, shared_textures }
     }
 
     /// `steam running`: the Game session that holds Steam, if any.

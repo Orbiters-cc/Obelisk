@@ -60,6 +60,8 @@ pub struct Helpers {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Voile {
     pub installed: Option<String>,
+    pub supported: &'static str,
+    pub available_but_unsupported: Vec<String>,
     pub prereleases: bool,
     /// Which keyboard the games of the Linux engine get: `mac`, `pending`
     /// or `us`. None without a Linux engine.
@@ -204,6 +206,8 @@ pub enum Event {
         forced: bool,
     },
     EngineRepairing {
+        from: Option<String>,
+        to: &'static str,
         bytes_done: u64,
         bytes_total: u64,
         fraction: Option<f64>,
@@ -420,6 +424,8 @@ mod tests {
             Event::Starting { app_id: 1, session_id: None }.line(),
             Event::Settings { prereleases: true }.line(),
             Event::EngineRepairing {
+                from: None,
+                to: "v1",
                 bytes_done: 1,
                 bytes_total: 2,
                 fraction: Some(0.5),

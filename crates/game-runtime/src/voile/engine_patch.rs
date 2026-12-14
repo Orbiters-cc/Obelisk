@@ -306,6 +306,16 @@ fn library_lock(root: &Path) -> io::Result<PathBuf> {
     Ok(open_locks_folder(root)?.join(LIBRARY_LOCK))
 }
 
+pub(super) fn inspect(root: &Path) -> Option<fs::File> {
+    let path = locks_folder(root).ok()?.join(LIBRARY_LOCK);
+    if !fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    file.try_lock_shared().ok()?;
+    Some(file)
+}
+
 /// A launch admitted to the library whose runtimes are in `root`: it holds
 /// the library's lock, alone when no other launch, game or change did, else
 /// shared, which waits for a change under way.
@@ -755,9 +765,13 @@ impl Patch {
     /// What each file of the runtime is, as `status` tells it: `voile`, `ours`, `ours-earlier`, `other` or
     /// `unreadable`, by its path in the runtime.
     fn components(&self, linux: &Path) -> Vec<(String, &'static str)> {
+        self.states(self.found(linux))
+    }
+
+    fn states(&self, found: Vec<Found>) -> Vec<(String, &'static str)> {
         self.files
             .iter()
-            .zip(self.found(linux))
+            .zip(found)
             .map(|(file, found)| {
                 let state = match found {
                     Found::Original => "voile",
@@ -1378,6 +1392,12 @@ pub fn components(linux: &Path) -> Vec<(String, &'static str)> {
     built_in().components(linux)
 }
 
+pub(super) fn snapshot(linux: &Path) -> (Keyboard, Vec<(String, &'static str)>) {
+    let patch = built_in();
+    let found = patch.found(linux);
+    (patch.keyboard_of(linux, &found), patch.states(found))
+}
+
 /// Whether the Linux engine `linux` an install laid, of `release`, is whole, as its release ships it.
 pub(crate) fn pristine(linux: &Path, release: &str) -> bool {
     built_in().pristine(linux, release)
@@ -1399,7 +1419,19 @@ pub fn apply(linux: &Path) -> Result<(Keyboard, Pin), Incoherent> {
 
 /// The same for a launch that was admitted before it picked `linux`.
 pub(crate) fn apply_admitted(linux: &Path, admitted: Admitted) -> Result<(Keyboard, Pin), Incoherent> {
-    built_in().prepare(linux, admitted)
+    let patch = built_in();
+    let strict = super::pinned() && !super::development_engine(linux);
+    if strict && !linux.parent().is_some_and(super::supported) {
+        return Err(patch.refuse(vec![super::MANIFEST.to_owned()], "unsupported Voile release", Action::Repair));
+    }
+    let (keyboard, pin) = patch.prepare(linux, admitted)?;
+    if strict && keyboard != Keyboard::Mac {
+        let paths = patch.files.iter().zip(patch.found(linux))
+            .filter(|(_, found)| *found != Found::Patched)
+            .map(|(file, _)| file.path.clone()).collect();
+        return Err(patch.refuse(paths, "the required engine patch is not in place", Action::Repair));
+    }
+    Ok((keyboard, pin))
 }
 
 /// Whether the file at `path` of the Linux engine `linux` is one of ours to patch: its digest is what proves it.
