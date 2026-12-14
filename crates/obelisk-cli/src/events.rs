@@ -62,6 +62,7 @@ pub struct Voile {
     pub installed: Option<String>,
     pub supported: &'static str,
     pub available_but_unsupported: Vec<String>,
+    pub repair_pending: bool,
     pub prereleases: bool,
     /// Which keyboard the games of the Linux engine get: `mac`, `pending`
     /// or `us`. None without a Linux engine.
@@ -102,6 +103,7 @@ pub enum Event {
         helpers: Helpers,
         /// The options `steam play` takes, as they are written.
         play_options: &'static [&'static str],
+        play_options_after_repair: Option<&'static [&'static str]>,
     },
     Challenge {
         qr_url: String,

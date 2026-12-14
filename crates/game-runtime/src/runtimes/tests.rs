@@ -83,7 +83,7 @@ pub(crate) fn runtime_name(runtime: Runtime) -> String {
 }
 
 impl RuntimeSource for FakeRuntimes {
-    fn standing(&self, runtime: Runtime, voile: Option<&str>) -> Standing {
+    fn standing(&self, runtime: Runtime, _: Engine, voile: Option<&str>) -> Standing {
         let state = self.0.lock().unwrap();
         match (state.outdated.contains(&runtime), voile) {
             (true, voile) => Standing::Outdated(fake_offer(voile.is_some())),
@@ -91,7 +91,7 @@ impl RuntimeSource for FakeRuntimes {
             _ => Standing::Missing,
         }
     }
-    fn download(&self, runtime: Runtime) -> Arc<dyn RuntimeDownload> {
+    fn download(&self, runtime: Runtime, _: Engine) -> Arc<dyn RuntimeDownload> {
         Arc::new(FakeDownload {
             runtime,
             state: self.0.clone(),
@@ -102,9 +102,10 @@ impl RuntimeSource for FakeRuntimes {
         let record = self.0.lock().unwrap().record.clone();
         Box::pin(async move { record("refresh".into()) })
     }
-    fn remove_replaced(&self) {
+    fn finish_for_launch(&self, _: Engine) -> Result<(), Failure> {
         let record = self.0.lock().unwrap().record.clone();
         record("remove replaced".into());
+        Ok(())
     }
 }
 
@@ -167,7 +168,7 @@ async fn a_build_gets_the_runtimes_its_storefront_and_platform_need_in_order() {
         let (events, record) = recorded();
         let runtimes = Runtimes::from_source(FakeRuntimes::new(&[], record));
         runtimes
-            .get::<P>(platform, &CancelToken::new(), |_| {})
+            .get::<P>(platform, Engine::Rosetta, &CancelToken::new(), |_| {})
             .await
             .unwrap();
         events.lock().unwrap().clone()
@@ -195,11 +196,11 @@ async fn runtimes_in_place_are_not_downloaded_again() {
     let cancel = CancelToken::new();
 
     runtimes
-        .get::<Steam>(Platform::Windows, &cancel, |_| {})
+        .get::<Steam>(Platform::Windows, Engine::Rosetta, &cancel, |_| {})
         .await
         .unwrap();
     runtimes
-        .get::<Steam>(Platform::Windows, &cancel, |_| {})
+        .get::<Steam>(Platform::Windows, Engine::Rosetta, &cancel, |_| {})
         .await
         .unwrap();
 
@@ -219,7 +220,7 @@ async fn a_download_shows_its_runtime_and_bytes_and_cancelling_stops_it() {
         let (runtimes, cancel, shown) = (runtimes.clone(), cancel.clone(), shown.clone());
         tokio::spawn(async move {
             runtimes
-                .get::<Epic>(Platform::Windows, &cancel, |progress| {
+                .get::<Epic>(Platform::Windows, Engine::Rosetta, &cancel, |progress| {
                     shown.lock().unwrap().push(progress)
                 })
                 .await
@@ -242,14 +243,14 @@ async fn a_download_shows_its_runtime_and_bytes_and_cancelling_stops_it() {
     // The same token gets nothing more; a fresh one downloads again.
     assert_eq!(
         runtimes
-            .get::<Epic>(Platform::Windows, &cancel, |_| {})
+            .get::<Epic>(Platform::Windows, Engine::Rosetta, &cancel, |_| {})
             .await,
         Err(Failure::Cancelled)
     );
     assert_eq!(*events.lock().unwrap(), ["voile"]);
     fake.release();
     runtimes
-        .get::<Epic>(Platform::Windows, &CancelToken::new(), |_| {})
+        .get::<Epic>(Platform::Windows, Engine::Rosetta, &CancelToken::new(), |_| {})
         .await
         .unwrap();
     assert_eq!(*events.lock().unwrap(), ["voile", "voile"]);
@@ -265,7 +266,7 @@ async fn a_failed_download_ends_the_wait_with_its_own_failure_before_the_next_ru
     let runtimes = Runtimes::from_source(fake);
 
     let got = runtimes
-        .get::<Steam>(Platform::Windows, &CancelToken::new(), |_| {})
+        .get::<Steam>(Platform::Windows, Engine::Rosetta, &CancelToken::new(), |_| {})
         .await;
 
     assert_eq!(got, Err(failure));
@@ -279,7 +280,7 @@ async fn a_transfer_keeps_the_voile_releases_a_newer_one_replaced() {
 
     for _ in 0..2 {
         runtimes
-            .get::<Epic>(Platform::Windows, &CancelToken::new(), |_| {})
+            .get::<Epic>(Platform::Windows, Engine::Rosetta, &CancelToken::new(), |_| {})
             .await
             .unwrap();
     }
@@ -299,7 +300,7 @@ async fn a_launch_removes_the_replaced_voile_releases_once_no_game_may_run_from_
         let runtimes = runtimes.clone();
         async move {
             runtimes
-                .get_for_launch::<Epic>(platform, None, &CancelToken::new(), |_| {}, never_asked)
+                .get_for_launch::<Epic>(platform, Engine::Rosetta, None, &CancelToken::new(), |_| {}, never_asked)
                 .await
                 .unwrap()
         }
@@ -331,6 +332,7 @@ async fn a_failed_or_cancelled_launch_removes_nothing() {
     let failed = runtimes
         .get_for_launch::<Gog>(
             Platform::Windows,
+            Engine::Rosetta,
             None,
             &CancelToken::new(),
             |_| {},
@@ -340,7 +342,7 @@ async fn a_failed_or_cancelled_launch_removes_nothing() {
     let cancel = CancelToken::new();
     cancel.cancel();
     let cancelled = runtimes
-        .get_for_launch::<Gog>(Platform::Windows, None, &cancel, |_| {}, never_asked)
+        .get_for_launch::<Gog>(Platform::Windows, Engine::Rosetta, None, &cancel, |_| {}, never_asked)
         .await;
 
     assert_eq!(
@@ -420,7 +422,7 @@ async fn a_skipped_newer_voile_starts_the_game_in_the_release_in_place_and_is_of
 
     for _ in 0..2 {
         runtimes
-            .get_for_launch::<Epic>(Platform::Windows, None, &CancelToken::new(), |_| {}, &ask)
+            .get_for_launch::<Epic>(Platform::Windows, Engine::Rosetta, None, &CancelToken::new(), |_| {}, &ask)
             .await
             .unwrap();
     }
@@ -435,7 +437,7 @@ async fn a_skipped_newer_voile_starts_the_game_in_the_release_in_place_and_is_of
         "nothing downloads, now or later"
     );
     assert_eq!(
-        fake.standing(Runtime::Voile, None),
+        fake.standing(Runtime::Voile, Engine::Rosetta, None),
         Standing::Outdated(fake_offer(false))
     );
 }
@@ -453,6 +455,7 @@ async fn a_newer_voile_the_player_takes_downloads_before_the_game_starts() {
     runtimes
         .get_for_launch::<Gog>(
             Platform::Windows,
+            Engine::Rosetta,
             None,
             &CancelToken::new(),
             |progress| shown.lock().unwrap().push(progress.runtime),
@@ -464,7 +467,7 @@ async fn a_newer_voile_the_player_takes_downloads_before_the_game_starts() {
     assert_eq!(*asked.lock().unwrap(), [fake_offer(false)]);
     assert_eq!(*events.lock().unwrap(), ["voile", "remove replaced"]);
     assert_eq!(shown.lock().unwrap()[0], Runtime::Voile);
-    assert_eq!(fake.standing(Runtime::Voile, None), Standing::Current);
+    assert_eq!(fake.standing(Runtime::Voile, Engine::Rosetta, None), Standing::Current);
 }
 
 #[tokio::test]
@@ -478,6 +481,7 @@ async fn a_launch_whose_game_needs_a_newer_voile_offers_it_as_required() {
     runtimes
         .get_for_launch::<Epic>(
             Platform::Windows,
+            Engine::Rosetta,
             Some("v26.3.0-16"),
             &CancelToken::new(),
             |_| {},
@@ -487,7 +491,7 @@ async fn a_launch_whose_game_needs_a_newer_voile_offers_it_as_required() {
         .unwrap();
     assert_eq!(*asked.lock().unwrap(), [fake_offer(true)]);
     assert_eq!(*events.lock().unwrap(), ["voile", "remove replaced"]);
-    assert_eq!(fake.standing(Runtime::Voile, None), Standing::Current);
+    assert_eq!(fake.standing(Runtime::Voile, Engine::Rosetta, None), Standing::Current);
 }
 
 #[tokio::test]
@@ -503,6 +507,7 @@ async fn a_launch_cancelled_before_or_by_the_player_s_answer_downloads_nothing()
             runtimes
                 .get_for_launch::<Epic>(
                     Platform::Windows,
+                    Engine::Rosetta,
                     None,
                     &cancel,
                     |_| {},
@@ -523,6 +528,7 @@ async fn a_launch_cancelled_before_or_by_the_player_s_answer_downloads_nothing()
     let ended = runtimes
         .get_for_launch::<Epic>(
             Platform::Windows,
+            Engine::Rosetta,
             None,
             &CancelToken::new(),
             |_| {},
@@ -532,7 +538,7 @@ async fn a_launch_cancelled_before_or_by_the_player_s_answer_downloads_nothing()
     assert_eq!(ended, Err(Failure::Cancelled), "no answer will come");
     let (_, ask) = answering(Answer::Cancel);
     let declined = runtimes
-        .get_for_launch::<Epic>(Platform::Windows, None, &CancelToken::new(), |_| {}, ask)
+        .get_for_launch::<Epic>(Platform::Windows, Engine::Rosetta, None, &CancelToken::new(), |_| {}, ask)
         .await;
     assert_eq!(declined, Err(Failure::Cancelled), "the player cancelled");
     assert!(events.lock().unwrap().is_empty());

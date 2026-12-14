@@ -14,6 +14,7 @@
 //!
 //! The release also carries the Linux engine's runtime, in its `linux` folder.
 use crate::runtimes::{Standing, Update};
+use crate::wine::Engine;
 use obelisk_core::transfer::CancelToken;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -147,16 +148,20 @@ impl From<std::io::Error> for Failure {
 /// The runtime in `root` Windows games run in: the development runtime, else
 /// the newest release installed there that Obelisk runs.
 pub fn runtime(root: &Path) -> Option<PathBuf> {
-    if let Some(development) = development(root) {
+    if let Some(development) = development(root, Engine::Rosetta) {
         return Some(development);
     }
     newest(root, &Offer::read(root)).map(|(_, runtime)| runtime)
 }
 
 /// The runtime install-dev.sh put in `root`, when there is one.
-fn development(root: &Path) -> Option<PathBuf> {
+fn development(root: &Path, engine: Engine) -> Option<PathBuf> {
     let development = root.join(DEVELOPMENT);
-    has_wine(&development).then_some(development)
+    let present = match engine {
+        Engine::Rosetta => has_wine(&development),
+        Engine::Linux => has_engine(&development.join(LINUX)),
+    };
+    present.then_some(development)
 }
 
 /// The Wine of a runtime.
@@ -185,8 +190,8 @@ fn supported(runtime: &Path) -> bool {
         && manifest(runtime).is_some_and(|info| info.version == engine_patch::release() && info.contract == contract())
 }
 
-pub fn unsupported_installation(root: &Path) -> Option<String> {
-    if is_development(root) || supported(&root.join(engine_patch::release())) {
+pub fn unsupported_installation(root: &Path, engine: Engine) -> Option<String> {
+    if is_development(root, engine) || supported(&root.join(engine_patch::release())) {
         return None;
     }
     fs::read_dir(root).ok()?.flatten()
@@ -200,9 +205,8 @@ pub fn unsupported_installation(root: &Path) -> Option<String> {
 /// one inside the release Windows games run in, as that release has it: what
 /// it lost is for whoever starts a game there to tell ([`missing`]).
 pub fn linux_runtime(root: &Path) -> Option<PathBuf> {
-    let development = root.join(DEVELOPMENT).join(LINUX);
-    if has_engine(&development) {
-        return Some(development);
+    if let Some(development) = development(root, Engine::Linux) {
+        return Some(development.join(LINUX));
     }
     let release = newest(root, &Offer::read(root))?.1;
     let linux = release.join(LINUX);
@@ -214,8 +218,8 @@ pub fn linux_runtime(root: &Path) -> Option<PathBuf> {
 
 /// Whether the runtime Windows games run in is the one install-dev.sh put
 /// there, which no release replaces.
-pub fn is_development(root: &Path) -> bool {
-    development(root).is_some() || has_engine(&root.join(DEVELOPMENT).join(LINUX))
+pub fn is_development(root: &Path, engine: Engine) -> bool {
+    development(root, engine).is_some()
 }
 
 /// What each of this build's engine files is in the Linux engine of the Voile in `root`: `voile`, `ours` or `other`.
@@ -247,29 +251,34 @@ pub struct Inspection {
     pub keyboard: Option<engine_patch::Keyboard>,
     pub files: Option<Vec<(String, &'static str)>>,
     pub host_features: bool,
+    pub repair_pending: bool,
 }
 
 pub fn inspect(root: &Path) -> Inspection {
     let lock = engine_patch::inspect(root);
-    let unsupported = unsupported_installation(root);
+    let unsupported = unsupported_installation(root, Engine::Linux);
     let linux = linux_runtime(root).or_else(|| {
         let folder = root.join(unsupported.as_ref()?).join(LINUX);
         folder.is_dir().then_some(folder)
     });
     let (keyboard, files) = linux.as_deref().map(engine_patch::snapshot).unzip();
-    let host_features = lock.is_some() && keyboard == Some(engine_patch::Keyboard::Mac)
+    let verified = keyboard == Some(engine_patch::Keyboard::Mac)
         && linux.as_deref().is_some_and(|path| path.parent().is_some_and(supported)
             && lacking(path, crate::wine::Engine::Linux, crate::wine::Graphics::Dxmt).is_empty());
     Inspection {
         installed: installed_release(root).or(unsupported),
         keyboard,
         files,
-        host_features,
+        host_features: lock.is_some() && verified,
+        repair_pending: !verified && !is_development(root, Engine::Linux),
     }
 }
 
 /// The Voile release Windows games run in now, as its runtime.json names it.
 pub fn installed_release(root: &Path) -> Option<String> {
+    if pinned() {
+        return release_of(&linux_runtime(root)?);
+    }
     release_of(&runtime(root)?)
 }
 
@@ -428,8 +437,8 @@ impl Offer {
 /// What a launch makes of the runtimes in `root`, for a game whose profile
 /// needs `minimum` or a newer release. A newer release comes with what each
 /// release newer than the one in place brings, up to it, newest first.
-pub(crate) fn standing(root: &Path, minimum: Option<&str>) -> Standing {
-    if development(root).is_some() {
+pub(crate) fn standing(root: &Path, engine: Engine, minimum: Option<&str>) -> Standing {
+    if is_development(root, engine) {
         return Standing::Current;
     }
     let offer = Offer::read(root);
@@ -479,6 +488,7 @@ pub struct Notes {
 /// One install of a release, which the player can cancel and watch.
 #[derive(Default)]
 pub struct Install {
+    engine: Engine,
     received: AtomicU64,
     /// The size of the archive being installed, once known.
     total: AtomicU64,
@@ -487,7 +497,11 @@ pub struct Install {
 
 impl Install {
     pub fn new() -> Self {
-        Self::default()
+        Self::for_engine(if pinned() { Engine::Linux } else { Engine::default() })
+    }
+
+    pub fn for_engine(engine: Engine) -> Self {
+        Self { engine, ..Self::default() }
     }
 
     pub fn cancel(&self) {
@@ -567,7 +581,7 @@ impl Install {
         again: bool,
     ) -> Result<PathBuf, Failure> {
         let _installing = self.cancellable(INSTALLING.lock()).await?;
-        if let Some(development) = development(root) {
+        if let Some(development) = development(root, self.engine) {
             return Ok(development);
         }
         let destination = root.join(&release.version);
@@ -864,26 +878,51 @@ fn exchanges(root: &Path) -> Result<(), Failure> {
     }
 }
 
+pub fn finish_for_launch(root: &Path, engine: Engine) -> Result<(), engine_patch::Incoherent> {
+    if pinned() {
+        if is_development(root, engine) {
+            return Ok(());
+        }
+        let release = root.join(engine_patch::release());
+        let superseded = fs::read_dir(root).into_iter().flatten().flatten()
+            .any(|entry| entry.path() != release && numbers(&entry.file_name().to_string_lossy()).is_some());
+        if !superseded {
+            return Ok(());
+        }
+        if engine == Engine::Linux {
+            engine_patch::apply(&release.join(LINUX))?;
+        }
+    }
+    remove_replaced(root);
+    Ok(())
+}
+
 /// Removes the releases in `root` games no longer run in: all but the newest
 /// Obelisk runs, beside the development runtime, the last feed read, the
 /// player's choice of beta releases and unfinished installs. `runtimes` calls
 /// it once a launch finds no Game session, of any storefront, that may run a
 /// game from one.
 pub fn remove_replaced(root: &Path) {
+    cleanup(root, engine_patch::Alone::hold);
+}
+
+fn cleanup(
+    root: &Path,
+    acquire: impl FnOnce(&Path) -> std::io::Result<Option<engine_patch::Alone>>,
+) {
+    let Ok(Some(library)) = acquire(root) else {
+        return;
+    };
     let Some((_, kept)) = newest(root, &Offer::read(root)) else {
         return;
     };
-    // One that lost its Wine is to be laid again first: until then no other goes.
-    if !has_wine(&kept) {
+    let Some(kept_name) = kept.file_name().and_then(|name| name.to_str()) else {
         return;
-    }
-    let kept = kept
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned());
+    };
     let replaced = |name: &str| {
         (!pinned() || numbers(name).is_some())
             && name != DEVELOPMENT
-            && Some(name) != kept.as_deref()
+            && name != kept_name
             && name != feed::KEPT
             && name != feed::PRERELEASES
             && !name.starts_with(UNFINISHED)
@@ -893,15 +932,16 @@ pub fn remove_replaced(root: &Path) {
         .flatten()
         .flatten()
         .any(|entry| replaced(&entry.file_name().to_string_lossy()));
-    if !any {
+    if !any || !library.idle() {
         return;
     }
-    // Held until they are gone, so that no launch prepares in one; while a
-    // launch or a game holds the library they all stay.
-    let Ok(Some(library)) = engine_patch::Alone::hold(root) else {
+    let Ok(Some(_kept)) = library.release(&kept) else {
         return;
     };
-    if !library.idle() {
+    if !holds(&kept, kept_name)
+        || (pinned() && (!required::complete(&kept)
+            || engine_patch::keyboard(&kept.join(LINUX)) != engine_patch::Keyboard::Mac))
+    {
         return;
     }
     let mut held = Vec::new();

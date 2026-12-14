@@ -8,6 +8,7 @@ use crate::{
     places::Places,
 };
 use game_runtime::voile::{self, Install, engine_patch};
+use game_runtime::wine::Engine;
 use std::{path::Path, time::Instant};
 
 /// What each engine file of this build is in the Linux engine of the Voile
@@ -16,8 +17,10 @@ pub fn files(files: Vec<(String, &'static str)>) -> Vec<EngineFile> {
     files.into_iter().map(|(path, state)| EngineFile { path, state }).collect()
 }
 
-pub fn announce_switch(places: &Places, out: &dyn Sink) {
-    if let Some(from) = voile::unsupported_installation(Path::new(&places.locations().voile)) {
+pub fn announce_switch(places: &Places, out: &dyn Sink, app_id: u32, install: Option<&Path>) {
+    let game = game_runtime::profile::Game::Steam { app_id };
+    let engine = game_runtime::launch_settings::installation_engine(&places.library, game, install);
+    if let Some(from) = voile::unsupported_installation(Path::new(&places.locations().voile), engine) {
         out.emit(Event::EngineRepairing {
             from: Some(from),
             to: &voile::release().version,
@@ -38,14 +41,14 @@ pub async fn repair(
     places.open_library()?;
     std::fs::create_dir_all(root)
         .map_err(|error| Failure::new(VOILE_FAILED, format!("The runtimes cannot be read: {error}.")))?;
-    if voile::is_development(root) {
+    if voile::is_development(root, Engine::Linux) {
         return Err(Failure::new(
             VOILE_FAILED,
             "A development runtime is in place: no release is installed over it.",
         ));
     }
-    let from = voile::unsupported_installation(root).or_else(|| voile::installed_release(root));
-    let install = Install::new();
+    let from = voile::unsupported_installation(root, Engine::Linux).or_else(|| voile::installed_release(root));
+    let install = Install::for_engine(Engine::Linux);
     let throttle = Throttle::default();
     let mut run = Box::pin(install.repair(root, archive));
     let done = loop {
@@ -111,14 +114,19 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let places = places(directory.path());
         let root = places.library.join("Voile");
-        fs::create_dir_all(root.join("current/bin")).unwrap();
-        fs::write(root.join("current/bin/wine"), "wine").unwrap();
+        for name in ["engine/fexdarwin-run", "wine/bin/wine"] {
+            let file = root.join("current/linux").join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "development").unwrap();
+        }
         let told = Told::default();
         let failure = repair(&root, &places, None, &told).await.unwrap_err();
         assert_eq!(failure.code, VOILE_FAILED);
         assert!(told.events().is_empty());
 
         fs::remove_dir_all(root.join("current")).unwrap();
+        fs::create_dir_all(root.join("current/bin")).unwrap();
+        fs::write(root.join("current/bin/wine"), "wine").unwrap();
         fs::create_dir_all(root.join("v1.0.0-1/linux/engine")).unwrap();
         fs::write(root.join("v1.0.0-1/linux/engine/wsd"), "kept").unwrap();
         let archive = directory.path().join("voile.tar.xz");
@@ -126,6 +134,7 @@ mod tests {
         let failure = repair(&root, &places, Some(&archive), &told).await.unwrap_err();
         assert_eq!(failure.code, VOILE_FAILED);
         assert_eq!(failure.key.as_deref(), Some("backend.voile.damaged"));
+        assert_eq!(fs::read(root.join("current/bin/wine")).unwrap(), b"wine");
         assert_eq!(fs::read(root.join("v1.0.0-1/linux/engine/wsd")).unwrap(), b"kept");
     }
 }

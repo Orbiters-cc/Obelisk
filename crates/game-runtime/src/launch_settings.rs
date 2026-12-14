@@ -208,6 +208,13 @@ pub(crate) fn engine(library: &Path, game: profile::Game<'_>, install: &Path) ->
         .unwrap_or_else(|| profile::engine(game, install))
 }
 
+pub fn installation_engine(library: &Path, game: profile::Game<'_>, install: Option<&Path>) -> Engine {
+    match install {
+        Some(install) => engine(library, game, install),
+        None => profile::initial_engine(game),
+    }
+}
+
 /// What this process adds to the command line of every game it launches,
 /// after the player's own arguments and without keeping it: a launcher that
 /// starts one game per process, such as `obelisk-cli`, names them once,
@@ -252,9 +259,18 @@ static ASKED: OnceLock<HostFeatures> = OnceLock::new();
 
 static ENABLED: OnceLock<HostFeatures> = OnceLock::new();
 
-pub(crate) fn prepared_host_features(features: HostFeatures) {
+fn requested_host_features(settings: &Settings) -> HostFeatures {
+    ASKED.get().copied().unwrap_or_default().offered(settings.engine, settings.graphics)
+}
+
+pub(crate) fn prepare_host_features(settings: &mut Settings, runtime: &Path) {
+    settings.host = if crate::voile::development_engine(runtime) {
+        HostFeatures::default()
+    } else {
+        requested_host_features(settings)
+    };
     if ASKED.get().is_some() {
-        let _ = ENABLED.set(features);
+        let _ = ENABLED.set(settings.host);
     }
 }
 
@@ -591,11 +607,7 @@ impl View {
         let added = ADDED.get().map(Vec::as_slice).unwrap_or_default();
         let mut view =
             Self::with(game, profile, choices, locale, added, IGNORE_SAVED.get().is_none());
-        view.settings.host = ASKED
-            .get()
-            .copied()
-            .unwrap_or_default()
-            .offered(view.settings.engine, view.settings.graphics);
+        view.settings.host = requested_host_features(&view.settings);
         view
     }
 

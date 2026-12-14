@@ -1066,14 +1066,14 @@ impl<P: Storefront> Admission<P> {
             let cancel = CancelToken::new();
             let token = cancel.clone();
             admission.on_cancel(move || token.cancel());
+            let windows = handover.windows();
             let got = admission
                 .shared
                 .runtimes
                 .get_for_launch::<P>(
                     handover.platform(),
-                    handover
-                        .windows()
-                        .and_then(crate::wine::Installation::minimum_voile),
+                    windows.map(crate::wine::Installation::engine).unwrap_or_default(),
+                    windows.and_then(crate::wine::Installation::minimum_voile),
                     &cancel,
                     |progress| admission.runtime_install(Some(progress.into())),
                     |update| admission.offer_voile_update(update),

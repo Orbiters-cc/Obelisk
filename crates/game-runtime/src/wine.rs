@@ -624,6 +624,10 @@ impl Installation {
         self.minimum_voile
     }
 
+    pub(crate) fn engine(&self) -> Engine {
+        self.settings.engine
+    }
+
     /// The Windows machine the installation runs in.
     pub fn prefix(&self) -> &Path {
         &self.prefix
@@ -643,12 +647,9 @@ impl Installation {
         // on, until the game has exited.
         let admitted = admit(locations)?;
         let mut config = self.runtime(locations)?;
-        if crate::voile::development_engine(&config.runtime) {
-            config.settings.host = Default::default();
-        }
         let target = self.settings.started(&self.install, target);
         let pin = prepare(&config, locations, &self.install, &target, storefront, admitted)?;
-        crate::launch_settings::prepared_host_features(config.settings.host);
+        crate::launch_settings::prepare_host_features(&mut config.settings, &config.runtime);
         Ok(Ready { config, pin: Some(pin) })
     }
 

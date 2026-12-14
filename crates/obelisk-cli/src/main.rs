@@ -116,11 +116,13 @@ fn status(places: &Places, store: &dyn CredentialStore) -> Event {
             keyboard_layout: inspection.keyboard.map(game_runtime::voile::engine_patch::Keyboard::name),
             engine_files: inspection.files.map(engine::files),
             installed: inspection.installed,
+            repair_pending: inspection.repair_pending,
             supported: &game_runtime::voile::release().version,
             available_but_unsupported: game_runtime::voile::available_but_unsupported(root),
         },
         helpers: places.helpers(),
         play_options: arguments::play_options(inspection.host_features),
+        play_options_after_repair: inspection.repair_pending.then_some(arguments::PLAY_OPTIONS),
     }
 }
 
@@ -181,6 +183,30 @@ mod tests {
         let signed_out = status(&places, &Memory::default()).line();
         let told: serde_json::Value = serde_json::from_str(&signed_out).unwrap();
         assert_eq!(told["account"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn status_separates_current_options_from_the_repaired_release() {
+        let directory = tempfile::tempdir().unwrap();
+        let places = places(directory.path());
+        let root = places.library.join("Voile");
+        let newer = root.join("v26.3.0-28.beta2");
+        std::fs::create_dir_all(&newer).unwrap();
+        std::fs::write(newer.join("runtime.json"), r#"{"version":"v26.3.0-28.beta2"}"#).unwrap();
+        let read = || serde_json::from_str::<serde_json::Value>(&status(&places, &Memory::default()).line()).unwrap();
+        let before = read();
+        assert_eq!(before["voile"]["repair_pending"], true);
+        assert_eq!(before["play_options"], serde_json::json!(arguments::play_options(false)));
+        assert_eq!(before["play_options_after_repair"], serde_json::json!(arguments::PLAY_OPTIONS));
+        for name in ["engine/fexdarwin-run", "wine/bin/wine"] {
+            let file = root.join("current/linux").join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "dev").unwrap();
+        }
+        let developer = read();
+        assert_eq!(developer["voile"]["repair_pending"], false);
+        assert!(developer["play_options_after_repair"].is_null());
+        assert_eq!(developer["play_options"], before["play_options"]);
     }
 
     #[test]

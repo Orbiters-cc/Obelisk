@@ -265,6 +265,11 @@ fn known(game: Game<'_>, install: &Path) -> Option<Profile> {
         .map(Known::profile)
 }
 
+pub(crate) fn initial_engine(game: Game<'_>) -> Engine {
+    PROFILES.entries().iter().find(|known| known.names(game))
+        .map(|known| known.profile().engine).unwrap_or_default()
+}
+
 /// The profile of `game`, installed in `install`: the table's, else the one
 /// of its Easy Anti-Cheat, else the defaults; with the installation's Easy
 /// Anti-Cheat bootstrapper in any case. `engine` gives its engine alone, in

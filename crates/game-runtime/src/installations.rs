@@ -897,10 +897,22 @@ impl<S: Storefront> Shared<S> {
                 }
                 begun => begun?,
             };
+            let engine = if platform == Platform::Windows {
+                let directory = self.inner.lock().unwrap().book.shown().iter()
+                    .find(|receipt| transfer.lands_on(receipt))
+                    .map(|receipt| PathBuf::from(&receipt.directory));
+                let library = self.folder.library().to_owned();
+                let product = transfer.product.clone();
+                blocking(S::SESSION_FAILED, move || {
+                    crate::launch_settings::installation_engine(&library, S::profile_game(&product), directory.as_deref())
+                }).await?
+            } else {
+                Default::default()
+            };
             let got = self
                 .sessions
                 .runtimes()
-                .get::<S>(platform, &cancel, |progress| {
+                .get::<S>(platform, engine, &cancel, |progress| {
                     self.update(|inner| inner.state.transfer = Some(shown(&name, progress)));
                 })
                 .await;

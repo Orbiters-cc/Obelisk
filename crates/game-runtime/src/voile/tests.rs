@@ -192,6 +192,38 @@ fn games_run_in_the_newest_release_of_obelisk_s_contract() {
 }
 
 #[test]
+fn preflight_accepts_only_the_requested_developer_engine() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let current = root.join("current");
+    lay(root, "current", r#"{"version":"dev"}"#);
+    fs::remove_file(current.join("bin/wine")).unwrap();
+    assert_eq!(standing(root, Engine::Linux, None), Standing::Current);
+    assert_eq!(standing(root, Engine::Rosetta, None), Standing::Missing);
+    fs::write(current.join("bin/wine"), "wine").unwrap();
+    fs::remove_file(current.join("linux/engine/fexdarwin-run")).unwrap();
+    assert_eq!(standing(root, Engine::Rosetta, None), Standing::Current);
+    assert_eq!(standing(root, Engine::Linux, None), Standing::Missing);
+}
+
+#[test]
+fn cleanup_reselects_the_survivor_after_a_racing_removal() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = &directory.path().join(ROOT);
+    for version in ["v1.0.0-1", "v1.0.0-2"] {
+        lay(root, version, &format!(r#"{{"version":"{version}"}}"#));
+    }
+    assert_eq!(runtime(root), Some(root.join("v1.0.0-2")));
+    cleanup(root, |root| {
+        let other = engine_patch::Alone::hold(root)?.unwrap();
+        fs::remove_dir_all(root.join("v1.0.0-2"))?;
+        drop(other);
+        engine_patch::Alone::hold(root)
+    });
+    assert_eq!(runtime(root), Some(root.join("v1.0.0-1")));
+}
+
+#[test]
 fn a_withdrawn_release_runs_no_game_and_goes_with_the_others_replaced() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -242,7 +274,7 @@ fn the_release_wanted_is_the_newest_the_feed_offers_for_obelisk_s_contract() {
 /// release, asks about a newer one, and must take it: `None` when it does
 /// not ask.
 fn asks(root: &Path, minimum: Option<&str>) -> Option<bool> {
-    match standing(root, minimum) {
+    match standing(root, Engine::Rosetta, minimum) {
         Standing::Outdated(update) => Some(update.required),
         _ => None,
     }
@@ -253,7 +285,7 @@ fn a_launch_waits_for_a_missing_release_and_asks_about_a_newer_one() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     feed(root, &offered("v1.0.0-3", 1, None));
-    assert_eq!(standing(root, None), Standing::Missing);
+    assert_eq!(standing(root, Engine::Rosetta, None), Standing::Missing);
 
     lay(root, "v1.0.0-2", r#"{"version": "v1.0.0-2"}"#);
     assert_eq!(asks(root, None), Some(false));
@@ -270,12 +302,12 @@ fn a_launch_waits_for_a_missing_release_and_asks_about_a_newer_one() {
     assert_eq!(asks(root, Some("v1.0.0-2")), Some(false));
 
     lay(root, "v1.0.0-3", r#"{"version": "v1.0.0-3"}"#);
-    assert_eq!(standing(root, Some("v1.0.0-3")), Standing::Current);
+    assert_eq!(standing(root, Engine::Rosetta, Some("v1.0.0-3")), Standing::Current);
 
     fs::create_dir_all(root.join("current/bin")).unwrap();
     fs::write(root.join("current/bin/wine"), "wine").unwrap();
     feed(root, &offered("v1.0.0-4", 1, None));
-    assert_eq!(standing(root, Some("v1.0.0-4")), Standing::Current);
+    assert_eq!(standing(root, Engine::Rosetta, Some("v1.0.0-4")), Standing::Current);
 }
 
 #[test]
@@ -301,7 +333,7 @@ fn a_launch_offers_what_each_release_newer_than_the_one_in_place_brings() {
         notes: notes.into(),
     };
     assert_eq!(
-        standing(root, None),
+        standing(root, Engine::Rosetta, None),
         Standing::Outdated(Update {
             version: "v1.0.0-4".into(),
             required: false,
@@ -461,7 +493,7 @@ fn a_player_without_beta_releases_leaves_a_pre_release_for_the_newest_release() 
         &noted("v1.0.0-3", "A pre-release"),
     );
     assert_eq!(
-        standing(root, None),
+        standing(root, Engine::Rosetta, None),
         Standing::Current,
         "nothing newer to take"
     );
@@ -482,7 +514,7 @@ fn a_player_without_beta_releases_leaves_a_pre_release_for_the_newest_release() 
     fs::remove_dir_all(root.join("v1.0.0-2")).unwrap();
     lay(root, "v1.0.0-3", r#"{"version": "v1.0.0-3"}"#);
     assert_eq!(runtime(root), None);
-    assert_eq!(standing(root, None), Standing::Missing);
+    assert_eq!(standing(root, Engine::Rosetta, None), Standing::Missing);
     assert_eq!(Offer::read(root).wanted().version, "v1.0.0-2");
 }
 
@@ -509,7 +541,7 @@ fn a_player_who_takes_beta_releases_runs_the_newest_release_or_pre_release() {
         notes: notes.into(),
     };
     assert_eq!(
-        standing(root, None),
+        standing(root, Engine::Rosetta, None),
         Standing::Outdated(Update {
             version: "v1.0.0-4".into(),
             required: false,
@@ -539,7 +571,7 @@ fn a_player_who_takes_beta_releases_runs_the_newest_release_or_pre_release() {
     take_prereleases(root, false).unwrap();
     assert_eq!(names(root), ["feed.json", "v1.0.0-4"]);
     assert_eq!(runtime(root), None);
-    assert_eq!(standing(root, None), Standing::Missing);
+    assert_eq!(standing(root, Engine::Rosetta, None), Standing::Missing);
 }
 
 #[test]
@@ -553,7 +585,7 @@ fn a_pre_release_turned_into_a_release_runs_for_every_player() {
         "",
     );
     assert_eq!(runtime(root), Some(root.join("v1.0.0-3")));
-    assert_eq!(standing(root, None), Standing::Current);
+    assert_eq!(standing(root, Engine::Rosetta, None), Standing::Current);
 }
 
 #[test]
@@ -576,7 +608,7 @@ fn a_player_who_takes_beta_releases_runs_the_newest_beta_until_its_release() {
     assert_eq!(runtime(root), Some(root.join("v1.0.0-3.beta2")));
     assert_eq!(Offer::read(root).wanted().version, "v1.0.0-3.beta10");
     assert!(
-        matches!(standing(root, None), Standing::Outdated(update) if update.version == "v1.0.0-3.beta10")
+        matches!(standing(root, Engine::Rosetta, None), Standing::Outdated(update) if update.version == "v1.0.0-3.beta10")
     );
 
     // Its release comes after every beta of it.

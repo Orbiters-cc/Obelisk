@@ -750,6 +750,49 @@ fn a_release_that_lost_what_its_backend_starts_from_is_refused_by_its_path() {
     }
 }
 
+#[test]
+fn host_requests_follow_the_engine_prepared_on_the_first_start() {
+    use crate::{launch_settings, voile::{self, engine_patch}};
+    let Ok(case) = std::env::var("OBELISK_TEST_HOST_ENGINE") else {
+        for case in ["repair", "developer"] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "wine::tests::host_requests_follow_the_engine_prepared_on_the_first_start"])
+                .env("OBELISK_TEST_HOST_ENGINE", case)
+                .status().unwrap();
+            assert!(result.success(), "{case}");
+        }
+        return;
+    };
+    voile::require_engine_patch();
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    let newer = locations.voile.join("v26.3.0-28.beta2");
+    fs::create_dir_all(&newer).unwrap();
+    fs::write(newer.join("runtime.json"), r#"{"version":"v26.3.0-28.beta2"}"#).unwrap();
+    assert!(voile::inspect(&locations.voile).repair_pending);
+    let (install, target) = game(&root);
+    fs::write(install.join("start_protected_game.exe"), pe()).unwrap();
+    let windows = windows_of(&locations, crate::profile::Game::Steam { app_id: 438100 }, &install);
+    let asked = launch_settings::HostFeatures { free_pointer: true, shared_textures: true };
+    assert!(launch_settings::ask_host_features(asked));
+    let expected = if case == "repair" {
+        let release = locations.voile.join(engine_patch::release());
+        voile::required::tests::lay_release(&release);
+        engine_patch::lay_ours(&release.join("linux"));
+        asked
+    } else {
+        engine_runtime(&locations);
+        Default::default()
+    };
+    voile::finish_for_launch(&locations.voile, windows.engine()).unwrap();
+    assert_eq!(newer.exists(), case == "developer");
+    fs::create_dir_all(windows.prefix().join("drive_c/windows/system32")).unwrap();
+    fs::write(windows.prefix().join("system.reg"), "registry").unwrap();
+    let ready = windows.ready(&locations, &target, &Plain::default()).unwrap();
+    assert_eq!(ready.settings.host, expected);
+    assert_eq!(launch_settings::enabled_host_features(), expected);
+}
+
 /// Eighth verification, its last major (the verifier's fixtures): a release
 /// that lost its top-level Wine, or whose broker its owner cannot run, is
 /// refused by its path and by its name on either engine, whatever older

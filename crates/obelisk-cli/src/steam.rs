@@ -398,7 +398,8 @@ impl Steam<'_> {
                 ),
             ));
         }
-        let allowed = match installations.state().gate.modify {
+        let state = installations.state();
+        let allowed = match state.gate.modify {
             GameOpening::Closed => false,
             GameOpening::Open { except } => !except.contains(&game),
         };
@@ -413,7 +414,8 @@ impl Steam<'_> {
             name: details.name,
             language,
         };
-        crate::engine::announce_switch(self.places, self.out);
+        let existing = follow::windows(&state.installations, &game);
+        crate::engine::announce_switch(self.places, self.out, app_id, existing.map(|item| Path::new(&item.directory)));
         installations.install(offer, Some(GamePlatform::Windows));
         let follow = Install::new(app_id);
         let mut state = installations.state();
@@ -533,7 +535,7 @@ impl Steam<'_> {
         if host != HostFeatures::default() {
             game_runtime::launch_settings::ask_host_features(host);
         }
-        crate::engine::announce_switch(self.places, self.out);
+        crate::engine::announce_switch(self.places, self.out, app_id, Some(Path::new(&installed.directory)));
         installations.launch(installed.id.clone());
         let admitted = installations.state();
         if admitted.launch_game.as_deref() != Some(&game) && admitted.report.is_none() {

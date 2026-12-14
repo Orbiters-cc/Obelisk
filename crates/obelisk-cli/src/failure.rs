@@ -154,6 +154,17 @@ impl Failure {
     /// always means, else `otherwise`, the code of what was being done.
     pub fn engine(otherwise: &'static str, reason: impl AsRef<str>) -> Self {
         let (key, args, told) = read(reason.as_ref());
+        if otherwise == LAUNCH_FAILED && matches!(key.as_str(),
+            "backend.voile.downloadFailed" | "backend.voile.damaged" | "backend.voile.storageFailed")
+        {
+            let reason = format!("The required Voile release could not be installed: {told}");
+            return Self {
+                code: ENGINE_FILES,
+                message: reason.clone(),
+                key: Some(key),
+                engine: Some(EngineFiles { paths: Vec::new(), reason, action: Action::Repair.name().to_owned() }),
+            };
+        }
         let engine = EngineFiles::read(&key, &args);
         let code = known(&key).unwrap_or(otherwise);
         Self {
@@ -299,6 +310,16 @@ mod tests {
             failure.message,
             "the sign-in failed: backend.steam.auth.http (503, backend.steam.client.depot (42))"
         );
+    }
+
+    #[test]
+    fn a_failed_automatic_install_refuses_play_without_changing_explicit_repair_errors() {
+        for key in ["backend.voile.downloadFailed", "backend.voile.damaged", "backend.voile.storageFailed"] {
+            let refused = Failure::engine(LAUNCH_FAILED, key);
+            assert_eq!(refused.code, ENGINE_FILES);
+            assert_eq!(refused.engine.unwrap().action, "repair");
+            assert_eq!(Failure::engine(VOILE_FAILED, key).code, VOILE_FAILED);
+        }
     }
 
     /// Fifth verification, finding 5: a refusal over the engine's files is a

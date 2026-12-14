@@ -11,6 +11,7 @@
 use crate::{
     installations::blocking,
     sessions::{self, BoxFuture, Failure, failed},
+    wine::Engine,
 };
 use obelisk_core::{Platform, transfer::CancelToken};
 use std::{
@@ -92,16 +93,16 @@ pub(crate) trait RuntimeDownload: Send + Sync {
 pub(crate) trait RuntimeSource: Send + Sync {
     /// Where `runtime` stands for a game whose profile needs `voile` or a
     /// newer Voile release. It reads a few files, never a whole runtime.
-    fn standing(&self, runtime: Runtime, voile: Option<&str>) -> Standing;
+    fn standing(&self, runtime: Runtime, engine: Engine, voile: Option<&str>) -> Standing;
     /// The download of the release a launch wants: for Voile, the newest its
     /// feed offers once read again.
-    fn download(&self, runtime: Runtime) -> Arc<dyn RuntimeDownload>;
+    fn download(&self, runtime: Runtime, engine: Engine) -> Arc<dyn RuntimeDownload>;
     /// Reads anew what launches decide on: Voile's feed and the game
     /// profiles. Without the network, it soon gives up and keeps the last.
     fn refresh(&self) -> BoxFuture<'_, ()>;
     /// Removes the Voile releases a newer one replaced. What cannot go now
     /// goes with a later launch.
-    fn remove_replaced(&self);
+    fn finish_for_launch(&self, engine: Engine) -> Result<(), Failure>;
 }
 
 /// The process's runtimes, which every storefront's Transfers and launches
@@ -146,12 +147,13 @@ impl Runtimes {
     pub(crate) async fn get<P: sessions::Storefront>(
         &self,
         platform: Platform,
+        engine: Engine,
         cancel: &CancelToken,
         shown: impl Fn(Progress) + Send,
     ) -> Result<(), Failure> {
         for runtime in needed::<P>(platform) {
-            if matches!(self.standing(runtime, None).await?, Standing::Missing) {
-                self.download(runtime, cancel, &shown).await?;
+            if matches!(self.standing(runtime, engine, None).await?, Standing::Missing) {
+                self.download(runtime, engine, cancel, &shown).await?;
             }
         }
         match cancel.is_cancelled() {
@@ -170,13 +172,14 @@ impl Runtimes {
     pub(crate) async fn get_for_launch<P: sessions::Storefront>(
         &self,
         platform: Platform,
+        engine: Engine,
         voile: Option<&'static str>,
         cancel: &CancelToken,
         shown: impl Fn(Progress) + Send,
         ask: impl Fn(Update) -> oneshot::Receiver<Answer> + Send,
     ) -> Result<(), Failure> {
         for runtime in needed::<P>(platform) {
-            let take = match self.standing(runtime, voile).await? {
+            let take = match self.standing(runtime, engine, voile).await? {
                 Standing::Current => false,
                 Standing::Missing => true,
                 Standing::Outdated(update) => {
@@ -184,7 +187,7 @@ impl Runtimes {
                 }
             };
             if take {
-                self.download(runtime, cancel, &shown).await?;
+                self.download(runtime, engine, cancel, &shown).await?;
             }
         }
         if cancel.is_cancelled() {
@@ -192,7 +195,7 @@ impl Runtimes {
         }
         if needed::<P>(platform).contains(&Runtime::Voile) && !self.may_run() {
             let source = self.source.clone();
-            let _ = tokio::task::spawn_blocking(move || source.remove_replaced()).await;
+            blocking(storage_failed(Runtime::Voile), move || source.finish_for_launch(engine)).await??;
         }
         Ok(())
     }
@@ -200,11 +203,12 @@ impl Runtimes {
     async fn standing(
         &self,
         runtime: Runtime,
+        engine: Engine,
         voile: Option<&'static str>,
     ) -> Result<Standing, Failure> {
         let source = self.source.clone();
         blocking(storage_failed(runtime), move || {
-            source.standing(runtime, voile)
+            source.standing(runtime, engine, voile)
         })
         .await
     }
@@ -214,13 +218,14 @@ impl Runtimes {
     async fn download(
         &self,
         runtime: Runtime,
+        engine: Engine,
         cancel: &CancelToken,
         shown: &(impl Fn(Progress) + Send),
     ) -> Result<(), Failure> {
         if cancel.is_cancelled() {
             return Err(Failure::Cancelled);
         }
-        let download = self.source.download(runtime);
+        let download = self.source.download(runtime, engine);
         let mut run = download.run();
         let outcome = loop {
             let (received, total) = download.progress();
@@ -288,9 +293,9 @@ fn storage_failed(runtime: Runtime) -> String {
 struct Downloads(crate::Locations);
 
 impl RuntimeSource for Downloads {
-    fn standing(&self, runtime: Runtime, voile: Option<&str>) -> Standing {
+    fn standing(&self, runtime: Runtime, engine: Engine, voile: Option<&str>) -> Standing {
         match runtime {
-            Runtime::Voile => crate::voile::standing(&self.0.voile, voile),
+            Runtime::Voile => crate::voile::standing(&self.0.voile, engine, voile),
             Runtime::SteamComponents => {
                 match crate::valve::installed(&self.0.steam_runtime_package) {
                     true => Standing::Current,
@@ -299,10 +304,10 @@ impl RuntimeSource for Downloads {
             }
         }
     }
-    fn download(&self, runtime: Runtime) -> Arc<dyn RuntimeDownload> {
+    fn download(&self, runtime: Runtime, engine: Engine) -> Arc<dyn RuntimeDownload> {
         match runtime {
             Runtime::Voile => Arc::new(Download {
-                install: crate::voile::Install::new(),
+                install: crate::voile::Install::for_engine(engine),
                 path: self.0.voile.clone(),
             }),
             Runtime::SteamComponents => Arc::new(Download {
@@ -319,8 +324,8 @@ impl RuntimeSource for Downloads {
             );
         })
     }
-    fn remove_replaced(&self) {
-        crate::voile::remove_replaced(&self.0.voile);
+    fn finish_for_launch(&self, engine: Engine) -> Result<(), Failure> {
+        crate::voile::finish_for_launch(&self.0.voile, engine).map_err(|refused| failed(refused.message()))
     }
 }
 
