@@ -273,3 +273,23 @@ fn a_launch_for_one_account_never_starts_for_another() {
     store.save(&other).unwrap();
     assert_eq!(play(Some(gordon().steam_id)), crate::failure::OTHER_ACCOUNT);
 }
+
+/// A start in VR that lacks something reaches neither Steam nor the game.
+#[test]
+fn a_launch_in_vr_that_lacks_something_starts_and_reaches_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let places = places(root.path());
+    std::fs::create_dir_all(&places.helpers).unwrap();
+    for helper in places.helpers().missing {
+        std::fs::write(places.helpers.join(helper), "").unwrap();
+    }
+    let (store, out) = (Memory::holding(gordon()), Told::default());
+    let steam = Steam {
+        places: &places,
+        store: &store,
+        out: &out,
+    };
+    let refused = run(steam.play(438100, None, Vec::new(), None, true, HostFeatures::default(), true)).unwrap_err();
+    assert_eq!(refused.code, crate::failure::VR_NOT_INSTALLED);
+    assert!(out.events().is_empty());
+}
