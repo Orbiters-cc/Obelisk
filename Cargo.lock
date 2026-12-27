@@ -1325,13 +1325,17 @@ dependencies = [
 
 [[package]]
 name = "obelisk-cli"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "game-runtime",
  "obelisk-bridge",
+ "reqwest",
+ "rustix",
+ "ruzstd",
  "security-framework",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
 ]
