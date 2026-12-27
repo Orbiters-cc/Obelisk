@@ -703,6 +703,34 @@ fn a_runtime_that_lost_a_library_readies_no_game_and_a_prefix_without_neptune_s_
     assert_eq!(fs::read(&copy).unwrap(), b"wine's");
 }
 
+/// A flat start finds nothing of the start in VR before it, whatever ended
+/// that one.
+#[test]
+fn a_flat_start_takes_out_what_a_start_in_vr_left() {
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    engine_runtime(&locations);
+    let (install, target) = game(&root);
+    let windows = windows_of(&locations, ELDEN_RING, &install);
+    let prefix = windows.prefix();
+    fs::create_dir_all(prefix.join("drive_c/windows/system32")).unwrap();
+    fs::create_dir_all(prefix.join("drive_c/users")).unwrap();
+    fs::write(prefix.join("system.reg"), "registry\n").unwrap();
+    let vr = root.join("vr");
+    fs::create_dir(&vr).unwrap();
+    for file in ["vrclient_x64.dll", "obelisk_vr.dll", "obelisk_vr.json"] {
+        fs::write(vr.join(file), file).unwrap();
+    }
+    let vr = crate::vr::Vr { session: root.clone(), layer: vr.join("vrclient_x64.dll"), runtime: vr };
+    crate::vr::install(&prefix, &vr).unwrap();
+    assert!(prefix.join("drive_c/obelisk/openvr/bin/vrclient_x64.dll").is_file());
+
+    windows.ready(&locations, &target, &Plain::default()).unwrap();
+
+    assert!(!prefix.join("drive_c/obelisk").exists());
+    assert_eq!(fs::read_to_string(prefix.join("system.reg")).unwrap(), "registry\n");
+}
+
 /// Seventh verification, its first major (the verifier's broker fixture): a
 /// release that lost, or holds damaged, whatever the game's own backend starts
 /// from is refused by its path, with the repair that ends it, before any

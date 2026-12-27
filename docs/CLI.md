@@ -18,11 +18,14 @@ This file is the contract a program is written against. Tests in `crates/obelisk
 - [Graphics](#graphics)
 - [The engine](#the-engine)
 - [What a launch can ask of the engine](#what-a-launch-can-ask-of-the-engine)
+- [VR](#vr)
 - [Questions answered in the player's place](#questions-answered-in-the-players-place)
 - [What the app does and this program does not](#what-the-app-does-and-this-program-does-not)
 - [Building and signing](#building-and-signing)
 
 ## State of this build
+
+0.1.17 adds [VR](#vr): a Windows game on a Meta Quest at the USB cable, for a launch that asks with `--vr`, and the `vr` commands that bring and take away what it needs. Of the engine's files only the two render servers change (Orbiters-cc/neptune tag `orbiters-cli-0.1.17`, `16a005a`): they can publish a shared texture without a type of its own in place, which they do only for a launch in VR (`NPT_SHARED_INPLACE`). A launch without `--vr` gives every program, argument for argument and variable for variable, what 0.1.16 gave it.
 
 0.1.16 uses only Voile `v26.3.0-27.beta1` for released runtimes. It restores that release on the next start or `engine repair` if only an unsupported release is installed. It keeps 0.1.15's five engine files byte for byte and requires all five for a Linux launch. Superseded releases stay until the patched replacement passes verification under the idle library lock. A development runtime skips installation only for the engine it provides. `status` distinguishes installed, supported and newer unsupported releases, and separates current options from those available after repair. A first start honours requests on the engine it prepares, including after automatic repair, and reports what it enabled in `host_features`.
 
@@ -147,7 +150,7 @@ It runs the game's Transfer through the app's download queue whatever is install
 
 It needs a signed-in account and `obelisk-steam-host`, and ends with `busy` while a game runs.
 
-### `steam play <app_id> [--steam-id <id>] [--render-percent <1..100>] [--no-saved-arguments] [--free-pointer] [--shared-textures] [-- <argument>...]`
+### `steam play <app_id> [--steam-id <id>] [--render-percent <1..100>] [--no-saved-arguments] [--free-pointer] [--shared-textures] [--vr] [-- <argument>...]`
 
 Starts the installed Windows build as the app's Play does and stays attached until its Game session is finished:
 
@@ -166,7 +169,9 @@ Starts the installed Windows build as the app's Play does and stays attached unt
 
 `--free-pointer` and `--shared-textures` (from 0.1.15) ask two of the engine's programs on the Mac's side for something more, for this launch only: see [What a launch can ask of the engine](#what-a-launch-can-ask-of-the-engine). Without them a game has neither, whatever its profile or its launch settings say, and nothing keeps them. A game whose engine or graphics has none of it (a development runtime or Rosetta's Wine; for `--shared-textures` also D3DMetal) starts without it: the launch is never refused for it, and a [`host_features`](#host_features) event says what it is given. From 0.1.16 callers can ask on the first start even if [`status`](#status-1) lists the options only in `play_options_after_repair`. Alternatively, run `engine repair` while idle and read `status` again. With older programs, ask only for options in `play_options`: an unknown option refuses the whole start (`usage`). An automatic install during `steam play` does not add options the caller omitted.
 
-All five come before `--`, in any order.
+`--vr` (from 0.1.17) shows the game on the headset at the USB cable: see [VR](#vr). Before anything is started it fails with `vr_not_installed`, `no_headset`, `unauthorized`, `several_headsets`, `unsupported_headset`, `headset_app_missing`, `vr_busy` or, for a game whose launch settings name another engine or D3DMetal, `vr_unavailable`. [`vr`](#vr-1) events tell where the headset stands; the game starts only once it is connected.
+
+All six come before `--`, in any order.
 
 The arguments after `--` start the game after Steam's own, the game profile's and those kept in its launch settings (unless `--no-saved-arguments`), where the app's Launch Settings arguments go. Each is passed as it is given, never split or joined, and none is kept: the next launch does not have them. They are written to the head of the game's log, so pass no secret there.
 
@@ -198,6 +203,26 @@ This transaction changes no game or prefix. As on any change of Wine build, the 
 
 From 0.1.9. Installs the Voile release Windows games run in again, over the one in place, whatever is missing or foreign in it or an engine update left cut short there: the repair of an [`engine_files`](#error-codes) failure. It tells [`engine_repairing`](#engine_repairing) events, then [`engine_repaired`](#engine_repaired) with this build's engine files put in and the set proven. The release in place, with every file an update kept, stays until the new one is downloaded, its archive's digest checked, and what was laid of it found to be what the archive holds: from 0.1.11 every member's type, size, mode (its owner's bits), link and SHA-256, as a listing of that very archive tells them (`tar --format=mtree`, read beside the extraction), the Linux engine's files Voile's own, and whatever a game of any backend starts from there (0.1.10 looked at the members' names only). It is then exchanged for it in one step (`RENAME_SWAP`), under the lock every launch holds, and goes only once the new one is found whole again, by the same comparison, in its place (it takes its place back otherwise). An install of a release that is not there yet is held to the same, and from 0.1.11 is refused like a repair on a disk that could not be repaired. Killed at any step, the old release or the new one is whole in its place; what an interrupted repair saved is kept until a repair of that same release succeeds (from 0.1.11 one of another release never removes it; from 0.1.12 nothing an unfinished install left is removed while something is seen running from the runtimes). `busy` while anything of the library's engine runs, or when that cannot be told. It fails with `voile_failed` without the network, with a Linux development runtime in place (`current/linux/engine/fexdarwin-run` and `current/linux/wine/bin/wine`), or (key `backend.voile.noExchange`, with the path) on a disk that cannot exchange two folders in one step, as an APFS disk does: there is no other way to repair in place. It needs no signed-in account. Nothing is to be deleted by hand.
 
+### `vr status`
+
+Tells one [`vr_status`](#vr_status) event: what VR needs on this Mac and what of it is there, the headset at the USB cable, and its app. It asks nothing on a screen, reaches nothing but USB, and leaves no process running.
+
+### `vr install`
+
+Downloads what is missing or not as it was installed, checks each file's size and SHA-256 (and Google's signature of `adb`), and puts it in the library's `VR` folder, whole or not at all. [`progress`](#progress) with the phase `vr`, then [`done`](#done). It can be repeated: with all of it there it only checks. It fails with `vr_busy` during a VR session, `network`, or `vr_failed`.
+
+### `vr headset install` and `vr headset remove`
+
+Puts the streaming app on the one headset at the cable, or takes it off, for a person who asked for it: no other command changes anything on a headset. `progress` while the app downloads, then `done`. It fails with `vr_not_installed` (Google's tools are missing), `no_headset`, `unauthorized`, `several_headsets`, `unsupported_headset`, `no_space`, `refused_by_headset` or `vr_failed`.
+
+### `vr try [--seconds <n>]`
+
+Shows a small world of Obelisk's own on the headset for that long (5 to 3600 seconds, 120 without it), started as a game is, on the same engine: no Steam account and no game take part. It tells what `steam play --vr` tells, with the `app_id` 0.
+
+### `vr remove`
+
+Takes everything of VR off this Mac: the library's `VR` folder, what a start in VR put into the prefixes of games, and the test world with its prefix. The app on the headset stays (`vr headset remove`). It fails with `vr_busy` during a VR session and with `game_running` while a game of the library runs.
+
 ### `settings prereleases on|off`
 
 Saves the preference and tells [`settings`](#settings). From 0.1.16 neither setting changes the runtime: even `off` uses the pinned beta, and `on` never opts into an unsupported beta.
@@ -220,8 +245,8 @@ Saves the preference and tells [`settings`](#settings). From 0.1.16 neither sett
 | `keychain` | string | `ok`, or `unavailable` when the Keychain could not be read. |
 | `voile` | object | `installed` (string or null): selected release or, if absent, the unsupported release found on disk. From 0.1.16 `supported` names the pinned release and `available_but_unsupported` lists newer, non-withdrawn release and beta tags in the cached feed, empty without a feed. `repair_pending` (boolean, from 0.1.16) is true when the managed Linux engine is missing, unsupported or not verified as current with its required DXMT files. A Linux development runtime or an unavailable lock alone does not call for repair. `prereleases` is the saved preference. `keyboard_layout` (string or null): `mac` (all five current files), `pending` (known files to update), `us` (unmanaged or unknown files, not permission to launch a released engine), null without an engine. `engine_files` (array or null, from 0.1.6): each engine file of this build, `path` (in the Linux engine) and `state`: `voile` (the release's own), `ours` (this build's), `ours-earlier` (from 0.1.7: a file an earlier build of this program put there, replaced at the next launch on the engine like the release's own), `other` (neither), `unreadable` (from 0.1.8: there but it cannot be read; no game starts until it can): what is in place now, file by file, whatever `keyboard_layout` sums up. Null without a Linux engine. |
 | `helpers` | object | `directory` (string), `found` (boolean: every helper a launch needs is there), `missing` (array of file names), `rosetta_helper` (boolean: `Obelisk Rosetta.app` is beside the folder). |
-| `play_options` | array of strings or absent | From 0.1.15, option spellings. From 0.1.16 always `--steam-id`, `--render-percent`, `--no-saved-arguments`; additionally `--free-pointer` and `--shared-textures` only for the supported Linux runtime with all five current SHA-256s and required DXMT files, checked under the shared library lock. If the lock is absent or unavailable, neither is advertised. This is engine capability, not a game's graphics choice. |
-| `play_options_after_repair` | array of strings or null | From 0.1.16, when `voile.repair_pending` is true: `--steam-id`, `--render-percent`, `--no-saved-arguments`, `--free-pointer`, `--shared-textures`. Otherwise null. This forecasts a successful repair, not whether one will succeed or which features a particular game will use. |
+| `play_options` | array of strings or absent | From 0.1.15, option spellings. From 0.1.16 always `--steam-id`, `--render-percent`, `--no-saved-arguments`; additionally `--free-pointer`, `--shared-textures` and, from 0.1.17, `--vr` only for the supported Linux runtime with all five current SHA-256s and required DXMT files, checked under the shared library lock. If the lock is absent or unavailable, neither is advertised. This is engine capability, not a game's graphics choice. |
+| `play_options_after_repair` | array of strings or null | From 0.1.16, when `voile.repair_pending` is true: `--steam-id`, `--render-percent`, `--no-saved-arguments`, `--free-pointer`, `--shared-textures`, from 0.1.17 `--vr`. Otherwise null. This forecasts a successful repair, not whether one will succeed or which features a particular game will use. |
 
 ### `challenge`
 
@@ -265,7 +290,7 @@ Saves the preference and tells [`settings`](#settings). From 0.1.16 neither sett
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `count` | number | How many `installation` or `session` events came before it. |
+| `count` | number or absent | How many `installation` or `session` events came before it. Absent after a `vr` command. |
 
 ### `preparing`
 
@@ -282,6 +307,8 @@ Saves the preference and tells [`settings`](#settings). From 0.1.16 neither sett
 | `bytes_done` | number or null | Bytes of the phase done. Null while a runtime downloads for `steam play`, which tells only a fraction. |
 | `bytes_total` | number or null | Bytes of the phase in all; 0 while it is not known yet. Null with `bytes_done`. |
 | `fraction` | number or null | From 0 to 1. Null while the total is not known. |
+
+That of `vr install` and `vr headset install` is no game's: `phase` is `vr`, with `done` and `total` (numbers, bytes) and nothing else.
 
 ### `voile_update`
 
@@ -393,6 +420,28 @@ Told at most every 250 ms while [`engine repair`](#engine-repair) downloads and 
 | --- | --- | --- |
 | `prereleases` | boolean | Saved preference, not an override of the CLI pin. |
 
+### `vr_status`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `pack` | object | Obelisk's VR runtime, its streaming server and the OpenVR layer, as one thing: `installed` (boolean), `version` (string or null: of what is there), `update` (boolean: another version is there than this program uses; `vr install` replaces it), `bytes` (number: what `vr install` would download now, Google's tools included). |
+| `tools` | object | `installed` (boolean): Google's Android platform tools. |
+| `headset` | object | `state`: `none` (also when the tools are missing), `unauthorized` (the headset asks its wearer whether this Mac may), `offline`, `several`, `unsupported` (a device that is no Quest) or `ready`; `model` (string) and `battery` (number, percent), null when they are not known; `other_adb` (true, or absent): no headset is seen and another program's adb runs on this Mac, which may hold it. |
+| `app` | object or absent | Only with `ready`: `installed` (boolean), `version` (string, null when it is not installed) and `known` (boolean: it is the very build `vr headset install` puts there). |
+| `running` | boolean | A VR session runs in this library. |
+
+### `vr`
+
+During `steam play --vr` and `vr try`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `state` | string | `starting`; `open_the_app`: the headset did not open its app by itself, its wearer has to (Library, Unknown Sources, OXRSys); `connected`; `lost`: the cable or the app went, the game goes on; `back`; `ended`. `ended` may come after `exited`. |
+| `fps` | number or absent | The pictures the game draws a second. |
+| `rate` | number or absent | The pictures the headset shows a second. |
+
+`connected` comes first without the two numbers, then again with them, at most every 5 seconds.
+
 ### `error`
 
 | Field | Type | Meaning |
@@ -448,6 +497,18 @@ An engine reason with a code of its own keeps it whatever the command was doing;
 | `still_running` | `steam quit --wait`: the game still runs after that long. |
 | `other_session` | `steam quit --session`: the game of the app runs in another Game session than the one named. Nothing was asked to end. |
 | `settings_failed` | The setting could not be kept in the library. |
+| `vr_not_installed` | What VR needs is not on this Mac, or not as it was installed: `vr install`. |
+| `vr_unavailable` | The game cannot be shown on a headset: its launch settings name another engine or D3DMetal, or a development runtime is in place. |
+| `vr_busy` | A VR session runs in this library, or VR is being installed or removed. |
+| `vr_no_connection` | The headset did not connect within ten minutes. No game was started. |
+| `vr_failed` | Something else of VR failed, as `message` says: a download that is not the file it should be, a host program that ended. |
+| `no_headset` | No headset answers at the USB cable. |
+| `unauthorized` | The headset's wearer has not allowed this Mac yet: the question is in the headset. |
+| `several_headsets` | More than one Android device is at the cable. |
+| `unsupported_headset` | The device at the cable is no Meta Quest. |
+| `headset_app_missing` | The streaming app is not on the headset: `vr headset install`. |
+| `no_space` | The headset has no room for the app. |
+| `refused_by_headset` | The headset did not take the app, for the reason in `message`. |
 
 ## Keyboard layout
 
@@ -523,7 +584,7 @@ Tested: the release's own `fexdarwin-run` rebuilt from its sources byte for byte
 
 ## What a launch can ask of the engine
 
-From 0.1.15, two of the engine's programs on the Mac's side do something more for a launch that asks with [`steam play --free-pointer` and `--shared-textures`](#steam-play-app_id---steam-id-id---render-percent-1100---no-saved-arguments---free-pointer---shared-textures----argument), each by itself, on the Linux engine alone. Nothing the game runs, loads or maps is another for it: the two options change what `wsd` and the render server, host programs, do. A launch that asks for neither gives both, argument for argument and variable for variable, what 0.1.14 gave them, and they then run their released code (below, Tested).
+From 0.1.15, two of the engine's programs on the Mac's side do something more for a launch that asks with [`steam play --free-pointer` and `--shared-textures`](#steam-play-app_id---steam-id-id---render-percent-1100---no-saved-arguments---free-pointer---shared-textures---vr----argument), each by itself, on the Linux engine alone. Nothing the game runs, loads or maps is another for it: the two options change what `wsd` and the render server, host programs, do. A launch that asks for neither gives both, argument for argument and variable for variable, what 0.1.14 gave them, and they then run their released code (below, Tested).
 
 | | `--free-pointer` | `--shared-textures` (DXMT only) |
 | --- | --- | --- |
@@ -538,6 +599,22 @@ From 0.1.15, two of the engine's programs on the Mac's side do something more fo
 The **host folder** is `<TMPDIR>/obelisk-engine-<pid>.host`, mode 700, where `<pid>` is the [Game session record](#game-session-records)'s `game.pid` and `<TMPDIR>` the launch's (the user's temporary folder, `getconf DARWIN_USER_TEMP_DIR`). It is there only for a launch that asked. It is beside the session's sockets (`obelisk-engine-<pid>`, which the game sees as `/run/obelisk`) and not in them: the game does not see it, and Force Quit, which ends whatever uses a file of the sockets' folder, never takes a program that reads here for the game's. It goes with the session; a launch that cannot make it starts without either channel. Both channels only tell: a reader that sends anything is disconnected, one that does not read is dropped, and nothing waits for a reader. A program that reads them finds out by connecting, never by the version.
 
 Tested: every file of `v26.3.0-27.beta1` after an upgrade from 0.1.14's runtime is 0.1.14's but the three named at the top (15,514 entries; `fexdarwin-run` and the Wine driver among the unchanged, and everything the guest has). `wsd` rebuilds to the byte the program VRChat ran, the two render servers but for the linker's UUID and the ad hoc signature's hashes. **Without the options**, against 0.1.14's own files: the window server's answer to one sequence of requests and input (an owned client, six sizes) is the released program's, event for event and log line for log line; so are an owned Windows program's lines and the window server's log on the engine, and, of the render server, an owned sender's and a video player's lines and the server's own log; `launch.sh` gives both programs no new argument and no new variable (`what_the_host_programs_do_for_one_launch_reaches_them_alone_and_only_when_asked`, the shell script run on recording programs). **With them**: voile-lkd's `tests/graphics/wsd_pointer.py` and `pointer_game.py` (the Windows program in a window, at three sizes; its full-screen run not complete on 2026-11-25: macOS's own alerts covered the middle of the screen, where it presses, and the test presses only its own windows) and Neptune's `tests/neptune/publish/run.py` (copied and drawn pictures, eight senders one after the other, four readers, a killed worker, 4,000 pictures as fast as the GPU goes: no picture torn, wrong or out of order).
+
+## VR
+
+A Windows game asks SteamVR's `openvr_api.dll` for a headset. Here that library, which stays the game's own and unchanged, is led to another `vrclient_x64.dll`, that of [OpenComposite](https://github.com/Orbiters-cc/OpenComposite) (GPL-3.0, a download and a file of its own), which asks an OpenXR runtime of Obelisk's, `obelisk_vr.dll`. The pictures the game draws are textures of the Mac's GPU: a program on the Mac, `vrhost`, takes them where they are, makes them larger with MetalFX and gives them to the server of [OXRSys](https://github.com/demonixis/OXRSys) (MPL-2.0, with changes of Obelisk's, whose whole source lies beside the package in its release), which streams them to its app on the headset through the USB cable. The head, the hands, the buttons and the rumble go the other way.
+
+**What is reached.** The server listens on 127.0.0.1 alone, and the headset comes to it through `adb reverse`; nothing is announced or looked for on a network. Google's `adb` runs on a port of this program's own (15037, on 127.0.0.1), without its search on the network, with its key in the library's `VR/adb`: the headset asks once whether this Mac may, not at every start. Its server ends with the last command or session that uses it.
+
+**What is installed**, all in the library's `VR` folder: Obelisk's VR package, OpenComposite's, Google's Android platform tools from Google's own address (their use is under Google's Android SDK licence), and the app for the headset. `crates/obelisk-cli/vr/offers.json` names each address, size and SHA-256.
+
+**What a start puts into the prefix**: the folder `C:\obelisk\openvr`, and the OpenXR loader's `ActiveRuntime` value. The next start without `--vr`, or `vr remove`, takes both out and leaves the prefix's files as they were. Nothing goes into the game's own folder.
+
+**The session** is a process of its own (`obelisk-cli vr serve`, which only this program starts): the headset goes on when the command that started the game is gone, and everything of it ends with the game. A cable that was pulled can go back in: the game waits. The Mac does not fall asleep meanwhile. Sound stays the Mac's, and the headset's microphone is not used.
+
+**For trials**, three variables of this program's environment: `OBELISK_VR_HOST`, more words for `vrhost` over its own (`eye=1440x1584 size=0.7 metalfx=1 divide=auto hz=72 photon=40`; `size` is the share of the eye's size a game draws, `divide` 1 or 2 for 72 or 36 pictures a second instead of `auto`); `OBELISK_VR_SOURCE`, an address the packages come from instead (their SHA-256 stay the same); `OBELISK_VR_ADB`, another program in `adb`'s place.
+
+Tested without a headset and without a game of anybody's: `tools/check_cli.py` of the VR package's sources goes the whole way with a stand-in `adb`, a stand-in for the headset's app that speaks its protocol, and `vr try`'s world on the engine.
 
 ## Questions answered in the player's place
 
