@@ -44,7 +44,7 @@ pub use feed::{take_prereleases, takes_prereleases};
 
 const RELEASE: &str = include_str!("../voile-release.json");
 /// The runtimes' folder, in the library.
-pub(crate) const ROOT: &str = "Voile";
+pub const ROOT: &str = "Voile";
 /// Where install-dev.sh puts a locally built runtime.
 const DEVELOPMENT: &str = "current";
 /// What every release archive describes itself with.

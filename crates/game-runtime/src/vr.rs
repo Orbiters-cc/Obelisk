@@ -10,6 +10,8 @@
 //! one registry value (the OpenXR loader's active runtime) and the log that
 //! OpenComposite writes in the user's folder. Its `installed.json`, written
 //! before anything else is touched, keeps what was there before.
+pub mod world;
+
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -79,6 +81,15 @@ pub fn prefixes(prefixes: &Path) -> Vec<PathBuf> {
         .collect();
     found.sort();
     found
+}
+
+/// Takes the route out of every prefix in `prefixes`, and the test world with
+/// its own. No game of theirs runs.
+pub fn remove_from(locations: &crate::Locations) -> io::Result<()> {
+    for prefix in prefixes(&locations.wine_prefixes) {
+        remove(&prefix)?;
+    }
+    world::remove(locations)
 }
 
 /// Puts the route into `prefix`, which nothing runs in; one that is there

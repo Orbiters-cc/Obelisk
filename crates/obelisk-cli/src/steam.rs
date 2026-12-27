@@ -13,6 +13,7 @@ use crate::{
     },
     follow::{self, Install, InstallStep, Play, PlayStep},
     places::Places,
+    vr::session::Session,
 };
 use game_runtime::{installations::Receipt, launch_settings::HostFeatures, steam::Steam as SteamStore};
 use obelisk_bridge::{
@@ -466,6 +467,7 @@ impl Steam<'_> {
         render_percent: Option<u32>,
         saved_arguments: bool,
         host: HostFeatures,
+        vr: bool,
     ) -> Result<(), Failure> {
         let saved = credentials::signed_in(self.store)?;
         if steam_id.is_some_and(|expected| expected != saved.steam_id) {
@@ -489,6 +491,9 @@ impl Steam<'_> {
                     "Another Steam game runs, and Obelisk runs one at a time: see steam running.",
                 ),
             });
+        }
+        if vr {
+            crate::vr::look(self.places).await?;
         }
         self.tell(Event::Preparing { app_id });
         let session = self.connect(&saved).await?;
@@ -535,10 +540,20 @@ impl Steam<'_> {
         if host != HostFeatures::default() {
             game_runtime::launch_settings::ask_host_features(host);
         }
-        crate::engine::announce_switch(self.places, self.out, app_id, Some(Path::new(&installed.directory)));
+        let install = Path::new(&installed.directory);
+        let mut headset = None;
+        if vr {
+            let game = game_runtime::profile::Game::Steam { app_id };
+            crate::vr::offered(&self.places.library, game, install)?;
+            headset = Some(crate::vr::begin(self.places, self.out).await?);
+        }
+        crate::engine::announce_switch(self.places, self.out, app_id, Some(install));
         installations.launch(installed.id.clone());
         let admitted = installations.state();
         if admitted.launch_game.as_deref() != Some(&game) && admitted.report.is_none() {
+            if let Some(headset) = headset {
+                headset.end(self.out).await;
+            }
             return Err(busy());
         }
         let records = self.places.steam_sessions();
@@ -591,13 +606,27 @@ impl Steam<'_> {
             tokio::select! {
                 _ = installations.changed(installed.revision) => {}
                 _ = sessions.changed(running.revision) => {}
+                event = told(&mut headset) => self.tell(event),
             }
             // The sessions last: they settle before the launch lets go.
             installed = installations.state();
             running = sessions.state();
         };
+        if let Some(headset) = headset {
+            headset.end(self.out).await;
+        }
         session.shutdown();
         outcome
+    }
+
+    /// Refuses while a game of this library runs.
+    pub async fn idle(&self) -> Result<(), Failure> {
+        self.places.open_library()?;
+        let (_, state) = self.sessions().await?;
+        match state.active {
+            None => Ok(()),
+            Some(_) => Err(Failure::new(GAME_RUNNING, "A game runs: quit it first.")),
+        }
     }
 
     /// `steam running`: the Game session that holds Steam, if any.
@@ -698,6 +727,19 @@ impl Steam<'_> {
             ended_by_request: played.is_none_or(|played| played.ended_by_obelisk),
         });
         Ok(())
+    }
+}
+
+/// What the VR session tells next; nothing, for ever, for a game without one.
+/// A session that broke off is told on standard error: its game goes on.
+pub async fn told(headset: &mut Option<Session>) -> Event {
+    let Some(session) = headset else { return std::future::pending().await };
+    match session.told().await {
+        Ok(event) => event,
+        Err(failure) => {
+            eprintln!("vr: {}", failure.message);
+            session.told_no_more().await
+        }
     }
 }
 

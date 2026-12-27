@@ -716,6 +716,52 @@ fn what_the_host_programs_do_for_one_launch_reaches_them_alone_and_only_when_ask
     }
 }
 
+/// A start in VR meets its session: the game's runtime and vrhost map one
+/// file, vrhost finds the textures, and learns when the game is over. The
+/// render server alone is told to publish. A session that is not there
+/// starts nothing.
+#[test]
+fn a_launch_in_vr_joins_its_session_or_starts_nothing() {
+    let (_directory, root) = installation();
+    let vr = root.join("vr");
+    fs::create_dir(&vr).unwrap();
+    fs::write(vr.join("vr-link"), "the link").unwrap();
+    let runtime = recording_runtime(&root);
+    let server = runtime.join("graphics/bin/virgl_test_server");
+    let script = fs::read_to_string(&server).unwrap();
+    fs::write(&server, script.replace("\n{", "\necho \"${NPT_SHARED_INPLACE-no} $(cat vr/shared/../../vr/launcher) $(ls vr/shared/..)\" > \"$OBELISK_TEST_ROOT/vr.txt\"\ncat obelisk-engine-*[0-9]/vr-link >> \"$OBELISK_TEST_ROOT/vr.txt\"\n{")).unwrap();
+    let folder = vr.to_string_lossy().into_owned();
+    run_launcher_of(&runtime, &root, &["--vr", &folder], &[]);
+    let pid = fs::read_to_string(vr.join("launcher")).unwrap();
+    let pid = pid.trim();
+    assert_eq!(fs::read_to_string(root.join("vr.txt")).unwrap(), format!("1 {pid} shared\nthe link"));
+    let shared = fs::read_link(vr.join("shared")).unwrap();
+    assert_eq!(shared, root.join(format!("obelisk-engine-{pid}.host/shared")));
+    assert!(!shared.exists() && vr.join("vr-link").exists(), "the session's own folder is vrhost's to end");
+    assert_eq!(fs::read_to_string(root.join("guest-publish.txt")).unwrap(), "publish nothing\n");
+
+    fs::remove_file(root.join("engine.txt")).unwrap();
+    for options in [&["--vr", "/nowhere"][..], &["--graphics", "dxmt", "--vr", &folder]] {
+        // (the second: another launch has joined it)
+        let status = Command::new("/bin/bash")
+            .args(["-c", LAUNCHER, "obelisk-linux-engine"])
+            .args([&runtime, &root.join("home"), &root.join("install")])
+            .arg("/opt/game")
+            .args(options)
+            .args(["--", "/opt/game/Game.exe"])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("TMPDIR", &root)
+            .env("OBELISK_TEST_ROOT", &root)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(1), "{options:?}");
+        assert!(!root.join("engine.txt").exists());
+    }
+}
+
 #[test]
 fn a_game_s_host_features_are_the_launcher_s_options() {
     let (_directory, root) = installation();

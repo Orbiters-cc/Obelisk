@@ -20,7 +20,7 @@ Commands:
   steam install <app_id> [--language <locale>]
                                       Install or update the Windows build of a game
   steam play <app_id> [--steam-id <id>] [--render-percent <1..100>] [--no-saved-arguments]
-             [--free-pointer] [--shared-textures] [-- <args>...]
+             [--free-pointer] [--shared-textures] [--vr] [-- <args>...]
                                       Start an installed game and follow it until it ends;
                                       --steam-id starts it for that Steam account or not at all,
                                       --render-percent draws it at that share of the display's
@@ -29,11 +29,17 @@ Commands:
                                       in its launch settings: those after -- are the only ones,
                                       --free-pointer holds the Mac's pointer only while the game
                                       does, --shared-textures lets local programs read the textures
-                                      the game shares, both for this launch only (Linux engine)
+                                      the game shares, both for this launch only (Linux engine),
+                                      --vr shows it on the headset at the USB cable
   steam running                       List the live Game sessions
   steam quit <app_id> [--session <id>] [--force] [--wait <seconds>]
                                       Ask a running game to end
   engine repair                       Reinstall the supported Voile release and engine patch
+  vr status                           What VR needs, what is there, and the headset at the USB cable
+  vr install                          Download and check what VR needs on this Mac
+  vr headset install|remove           Put the streaming app on the headset, or take it off
+  vr try [--seconds <n>]              Show a small test world on the headset, without Steam or a game
+  vr remove                           Take everything of VR off this Mac again
   settings prereleases on|off         Save the preference; the engine release stays pinned
 
 Options:
@@ -53,6 +59,7 @@ pub const PLAY_OPTIONS: &[&str] = &[
     "--no-saved-arguments",
     "--free-pointer",
     "--shared-textures",
+    "--vr",
 ];
 
 pub fn play_options(patched: bool) -> &'static [&'static str] {
@@ -92,6 +99,8 @@ pub enum Command {
         saved_arguments: bool,
         /// What the engine's host programs do for this launch alone.
         host: HostFeatures,
+        /// It shows on the headset.
+        vr: bool,
     },
     Running,
     Quit {
@@ -104,6 +113,20 @@ pub enum Command {
     },
     EngineRepair,
     Prereleases(bool),
+    Vr(Vr),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Vr {
+    Status,
+    Install,
+    HeadsetInstall,
+    HeadsetRemove,
+    Remove,
+    /// The test world, for so many seconds.
+    Try { seconds: u32 },
+    /// The process of one VR session, which this program starts itself.
+    Serve(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,6 +252,7 @@ fn command(mut words: Words, game: Vec<String>) -> Result<Command, Failure> {
             _ => return Err(usage("engine takes repair.")),
         },
         "settings" => settings(&mut words)?,
+        "vr" => Command::Vr(vr(&mut words)?),
         other => return Err(usage(format!("{other} is not a command: see --help."))),
     };
     match words.next().as_deref() {
@@ -238,13 +262,14 @@ fn command(mut words: Words, game: Vec<String>) -> Result<Command, Failure> {
         Some(word) => return Err(usage(format!("{word} is not expected here: see --help."))),
     }
     Ok(match command {
-        Command::Play { app_id, steam_id, render_percent, saved_arguments, host, .. } => Command::Play {
+        Command::Play { app_id, steam_id, render_percent, saved_arguments, host, vr, .. } => Command::Play {
             app_id,
             steam_id,
             arguments: game,
             render_percent,
             saved_arguments,
             host,
+            vr,
         },
         command => command,
     })
@@ -271,7 +296,7 @@ fn steam(words: &mut Words) -> Result<Command, Failure> {
         "play" => {
             let app_id = app_id(words.next(), "steam play")?;
             let (mut steam_id, mut render_percent, mut saved_arguments) = (None, None, true);
-            let mut host = HostFeatures::default();
+            let (mut host, mut vr) = (HostFeatures::default(), false);
             loop {
                 match words.words.as_slice().first().map(String::as_str) {
                     Some("--steam-id") => {
@@ -302,10 +327,14 @@ fn steam(words: &mut Words) -> Result<Command, Failure> {
                         words.next();
                         host.shared_textures = true;
                     }
+                    Some("--vr") => {
+                        words.next();
+                        vr = true;
+                    }
                     _ => break,
                 }
             }
-            Command::Play { app_id, steam_id, arguments: Vec::new(), render_percent, saved_arguments, host }
+            Command::Play { app_id, steam_id, arguments: Vec::new(), render_percent, saved_arguments, host, vr }
         }
         "quit" => {
             let app_id = app_id(words.next(), "steam quit")?;
@@ -376,6 +405,31 @@ fn login(words: &mut Words) -> Result<Login, Failure> {
             "steam login takes --qr, or --account <name> with an optional --guard <kind>.",
         )),
     }
+}
+
+fn vr(words: &mut Words) -> Result<Vr, Failure> {
+    let refused = || usage("vr takes status, install, headset install, headset remove, try or remove.");
+    Ok(match words.next().ok_or_else(refused)?.as_str() {
+        "status" => Vr::Status,
+        "install" => Vr::Install,
+        "headset" => match words.next().as_deref() {
+            Some("install") => Vr::HeadsetInstall,
+            Some("remove") => Vr::HeadsetRemove,
+            _ => return Err(refused()),
+        },
+        "remove" => Vr::Remove,
+        "try" => {
+            let mut seconds = 120;
+            if words.words.as_slice().first().map(String::as_str) == Some("--seconds") {
+                words.next();
+                let value = words.value("--seconds")?;
+                seconds = value.parse().ok().filter(|seconds| (5..=3600).contains(seconds)).ok_or_else(|| usage(format!("--seconds takes 5 to 3600, not {value}.")))?;
+            }
+            Vr::Try { seconds }
+        }
+        "serve" => Vr::Serve(words.value("vr serve")?.into()),
+        _ => return Err(refused()),
+    })
 }
 
 fn settings(words: &mut Words) -> Result<Command, Failure> {
@@ -495,6 +549,7 @@ mod tests {
                 render_percent: None,
                 saved_arguments: true,
                 host: HostFeatures::default(),
+                vr: false,
             }
         );
         assert_eq!(
@@ -522,6 +577,7 @@ mod tests {
                 render_percent: None,
                 saved_arguments: true,
                 host: HostFeatures::default(),
+                vr: false,
             }
         );
         assert_eq!(
@@ -533,6 +589,7 @@ mod tests {
                 render_percent: None,
                 saved_arguments: true,
                 host: HostFeatures::default(),
+                vr: false,
             }
         );
     }
@@ -548,6 +605,7 @@ mod tests {
                 render_percent: Some(58),
                 saved_arguments: true,
                 host: HostFeatures::default(),
+                vr: false,
             }
         );
         // After the two dashes it is the game's.
@@ -560,6 +618,7 @@ mod tests {
                 render_percent: None,
                 saved_arguments: true,
                 host: HostFeatures::default(),
+                vr: false,
             }
         );
     }
@@ -582,6 +641,7 @@ mod tests {
                     render_percent: None,
                     saved_arguments: true,
                     host: HostFeatures { free_pointer, shared_textures },
+                    vr: false,
                 }
             );
         }
@@ -626,6 +686,7 @@ mod tests {
                     render_percent: Some(58),
                     saved_arguments: false,
                     host: HostFeatures::default(),
+                vr: false,
                 }
             );
         }
@@ -639,8 +700,23 @@ mod tests {
                 render_percent: None,
                 saved_arguments: true,
                 host: HostFeatures::default(),
+                vr: false,
             }
         );
+    }
+
+    #[test]
+    fn vr_is_asked_for_by_its_option_alone_and_undone_word_by_word() {
+        let asks = |line: &[&str]| matches!(command_of(line), Command::Play { vr: true, .. });
+        assert!(asks(&["steam", "play", "438100", "--vr"]));
+        assert!(asks(&["steam", "play", "438100", "--render-percent", "50", "--vr", "--free-pointer", "--", "-x"]));
+        assert!(!asks(&["steam", "play", "438100", "--", "--vr"]));
+        assert_eq!(command_of(&["vr", "status"]), Command::Vr(Vr::Status));
+        assert_eq!(command_of(&["vr", "headset", "remove"]), Command::Vr(Vr::HeadsetRemove));
+        assert_eq!(command_of(&["vr", "remove"]), Command::Vr(Vr::Remove));
+        for line in [&["vr"][..], &["vr", "headset"], &["vr", "headset", "status"], &["vr", "remove", "headset"], &["vr", "serve"]] {
+            assert_eq!(read(line).unwrap_err().code, USAGE, "{line:?}");
+        }
     }
 
     #[test]
@@ -658,6 +734,7 @@ mod tests {
                     render_percent: Some(58),
                     saved_arguments: true,
                     host: HostFeatures::default(),
+                vr: false,
                 }
             );
         }

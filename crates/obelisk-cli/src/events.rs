@@ -2,6 +2,7 @@
 //! output, one object per line, each with its `event`. Nothing else is ever
 //! written there. docs/CLI.md lists every event and its fields.
 use crate::failure::{EngineFiles, Failure};
+use crate::vr::adb::{App, Headset};
 use serde::Serialize;
 use std::{
     io::Write,
@@ -34,6 +35,8 @@ pub const NAMES: &[&str] = &[
     "engine_repairing",
     "engine_repaired",
     "settings",
+    "vr_status",
+    "vr",
     "error",
 ];
 
@@ -85,6 +88,34 @@ pub struct EngineFile {
 pub struct GuardMethod {
     pub kind: &'static str,
     pub message: String,
+}
+
+/// What VR needs on this Mac, as one thing: Obelisk's VR runtime and the
+/// OpenVR layer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct VrPack {
+    pub installed: bool,
+    pub version: Option<String>,
+    /// Another version is there than this program uses: `vr install` replaces it.
+    pub update: bool,
+    /// What `vr install` would download now, Google's tools included.
+    pub bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct VrTools {
+    pub installed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VrState {
+    Starting,
+    OpenTheApp,
+    Connected,
+    Lost,
+    Back,
+    Ended,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -223,6 +254,35 @@ pub enum Event {
     Settings {
         prereleases: bool,
     },
+    VrStatus {
+        pack: VrPack,
+        tools: VrTools,
+        headset: Headset,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        app: Option<App>,
+        /// A VR session runs in this library.
+        running: bool,
+    },
+    /// Where a VR session stands, during `steam play --vr`.
+    Vr {
+        state: VrState,
+        /// The pictures the game draws and the headset shows, a second.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fps: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rate: Option<u32>,
+    },
+    /// The progress of `vr install` and `vr headset install`, which are no
+    /// game's.
+    #[serde(rename = "progress")]
+    VrProgress {
+        phase: &'static str,
+        done: u64,
+        total: u64,
+    },
+    /// The end of a command that did all it was asked.
+    #[serde(rename = "done")]
+    VrDone,
     Error {
         code: &'static str,
         message: String,
@@ -453,6 +513,9 @@ mod tests {
                 kind: "conflict",
             }
             .line(),
+            Event::Vr { state: VrState::OpenTheApp, fps: None, rate: None }.line(),
+            Event::VrDone.line(),
+            Event::VrProgress { phase: "vr", done: 1, total: 2 }.line(),
         ];
         for line in sample {
             let value: serde_json::Value = serde_json::from_str(&line).unwrap();

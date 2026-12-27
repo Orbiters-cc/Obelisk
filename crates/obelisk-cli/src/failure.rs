@@ -47,6 +47,18 @@ pub const CODES: &[&str] = &[
     STILL_RUNNING,
     OTHER_SESSION,
     SETTINGS_FAILED,
+    VR_NOT_INSTALLED,
+    VR_UNAVAILABLE,
+    VR_BUSY,
+    VR_NO_CONNECTION,
+    VR_FAILED,
+    NO_HEADSET,
+    UNAUTHORIZED,
+    SEVERAL_HEADSETS,
+    UNSUPPORTED_HEADSET,
+    HEADSET_APP_MISSING,
+    NO_SPACE,
+    REFUSED_BY_HEADSET,
 ];
 
 pub const USAGE: &str = "usage";
@@ -89,6 +101,18 @@ pub const QUIT_FAILED: &str = "quit_failed";
 pub const STILL_RUNNING: &str = "still_running";
 pub const OTHER_SESSION: &str = "other_session";
 pub const SETTINGS_FAILED: &str = "settings_failed";
+pub const VR_NOT_INSTALLED: &str = "vr_not_installed";
+pub const VR_UNAVAILABLE: &str = "vr_unavailable";
+pub const VR_BUSY: &str = "vr_busy";
+pub const VR_NO_CONNECTION: &str = "vr_no_connection";
+pub const VR_FAILED: &str = "vr_failed";
+pub const NO_HEADSET: &str = "no_headset";
+pub const UNAUTHORIZED: &str = "unauthorized";
+pub const SEVERAL_HEADSETS: &str = "several_headsets";
+pub const UNSUPPORTED_HEADSET: &str = "unsupported_headset";
+pub const HEADSET_APP_MISSING: &str = "headset_app_missing";
+pub const NO_SPACE: &str = "no_space";
+pub const REFUSED_BY_HEADSET: &str = "refused_by_headset";
 
 /// Why a command failed.
 #[derive(Clone, Debug, PartialEq, Eq)]

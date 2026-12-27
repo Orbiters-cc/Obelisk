@@ -293,6 +293,16 @@ pub fn ask_vr(vr: Vr) -> bool {
 /// What `ask_vr` was given.
 static VR: OnceLock<Vr> = OnceLock::new();
 
+/// How Obelisk's own VR test world runs in this process: on the engine and
+/// with the graphics that show on a headset, whatever its folder's name.
+pub(crate) fn of_the_vr_world(view: View) -> View {
+    let mut view = view;
+    view.settings.engine = Engine::Linux;
+    view.settings.graphics = Graphics::Dxmt;
+    view.settings.vr = VR.get().cloned();
+    view
+}
+
 /// Whether a game that runs with `settings` can show on a headset: the
 /// headset's pictures are textures that DXMT's render server shares.
 pub fn offers_vr(settings: &Settings) -> bool {

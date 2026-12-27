@@ -1,0 +1,46 @@
+{
+  "runtime": {
+    "name": "runtime",
+    "version": "0.1.0",
+    "address": "https://github.com/Orbiters-cc/Obelisk/releases/download/vr-0.1.0/Obelisk-VR-0.1.0.tar.zst",
+    "size": 1955329,
+    "sha256": "364b46f592b76a69e8958a7769d7e30503d858ef1103218d669c5f9c5f733f84",
+    "manifest": "630c955571b2f0fe15201bd194db1ab52e83db1147e9e23a9f007fc5df736f4e"
+  },
+  "openvr": {
+    "name": "openvr",
+    "version": "20261227-83be3a5",
+    "address": "https://github.com/Orbiters-cc/OpenComposite/releases/download/20261227-83be3a5/Obelisk-OpenVR-20261227-83be3a5.tar.zst",
+    "size": 1278505,
+    "sha256": "ab28058a2f679df58868f81d470d1e63496c3e4779aea7ad17262b711b29df92",
+    "manifest": "8669880412315bca46f103d8e6f0dc6cdc1aafd268d529950811d0c90ee4498e"
+  },
+  "tools": {
+    "name": "platform-tools",
+    "version": "37.0.3",
+    "address": "https://dl.google.com/android/repository/platform-tools_r37.0.3-darwin.zip",
+    "size": 16597626,
+    "sha256": "df21339b9371fef9b19264404338dc686f59a88a1dce634b963da344909001d6",
+    "files": {
+      "adb": {
+        "size": 19722944,
+        "sha256": "a1c4253c2f7336dd3e600689aef1c451ca0c74a614ea8495a79058fcd7299de3"
+      },
+      "NOTICE.txt": {
+        "size": 1153595,
+        "sha256": "4bb69d666c27e0d020613e9add9dbe3881aa826b6c4e3641821835616bf76ffb"
+      },
+      "source.properties": {
+        "size": 38,
+        "sha256": "360a713f5700c3a1b2d5bbb8ed01c6d1ade768c3f7971df668b7234c057561a9"
+      }
+    }
+  },
+  "app": {
+    "name": "app",
+    "version": "1.3.0",
+    "address": "https://github.com/demonixis/OXRSys/releases/download/1.3.0/oxrsys-metaquest-1.3.0.apk",
+    "size": 3414290,
+    "sha256": "7135e619dbe105c6ca2a0a5fa676fb6e9904187a41eefea1ffbc78d78eae4314"
+  }
+}

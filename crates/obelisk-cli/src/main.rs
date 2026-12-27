@@ -13,6 +13,7 @@ mod failure;
 mod follow;
 mod places;
 mod steam;
+mod vr;
 
 use arguments::Command;
 use credentials::{CredentialStore, Keychain};
@@ -81,8 +82,14 @@ async fn dispatch(
         Command::Logout => steam.logout().await,
         Command::Installed => steam.installed(),
         Command::Install { app_id, language } => steam.install(app_id, language).await,
-        Command::Play { app_id, steam_id, arguments, render_percent, saved_arguments, host } => {
-            steam.play(app_id, steam_id, arguments, render_percent, saved_arguments, host).await
+        Command::Play { app_id, steam_id, arguments, render_percent, saved_arguments, host, vr } => {
+            steam.play(app_id, steam_id, arguments, render_percent, saved_arguments, host, vr).await
+        }
+        Command::Vr(command) => {
+            if command == arguments::Vr::Remove {
+                steam.idle().await?;
+            }
+            vr::run(command, places, out).await
         }
         Command::Running => steam.running().await,
         Command::Quit {
