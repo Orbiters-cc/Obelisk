@@ -6,14 +6,14 @@ use crate::{
     credentials::{self, CredentialStore, Saved},
     events::{Event, GuardMethod, Sink},
     failure::{
-        ALREADY_RUNNING, ANOTHER_GAME_RUNNING, BUSY, Failure, GAME_RUNNING, GUARD_REJECTED,
+        ALREADY_RUNNING, ANOTHER_GAME_RUNNING, BUSY, CANCELLED, Failure, GAME_RUNNING, GUARD_REJECTED,
         GUARD_UNSUPPORTED, INPUT_MISSING, INTERNAL, LOGIN_FAILED, NO_WINDOWS_BUILD, NOT_INSTALLED,
         NOT_OWNED, NOT_RUNNING, OTHER_ACCOUNT, OTHER_SESSION, QUIT_FAILED, SESSION_RECOVERY_FAILED, SIGN_IN_EXPIRED,
         STEAM_FAILED, STILL_RUNNING,
     },
     follow::{self, Install, InstallStep, Play, PlayStep},
     places::Places,
-    vr::session::Session,
+    vr::session::{Session, Stops},
 };
 use game_runtime::{installations::Receipt, launch_settings::HostFeatures, steam::Steam as SteamStore};
 use obelisk_bridge::{
@@ -190,6 +190,9 @@ async fn settled(sessions: &StorefrontSessions) -> Result<GameSessionsState, Fai
     }
     Ok(state)
 }
+
+/// How long a start in VR that was given up gets to be over.
+pub const GIVEN_UP: Duration = Duration::from_millis(1500);
 
 impl Steam<'_> {
     fn tell(&self, event: Event) {
@@ -492,8 +495,9 @@ impl Steam<'_> {
                 ),
             });
         }
-        if vr {
-            crate::vr::look(self.places).await?;
+        let mut stops = if vr { Some(Stops::new()?) } else { None };
+        if let Some(stops) = &mut stops {
+            crate::vr::look(self.places, stops).await?;
         }
         self.tell(Event::Preparing { app_id });
         let session = self.connect(&saved).await?;
@@ -542,10 +546,10 @@ impl Steam<'_> {
         }
         let install = Path::new(&installed.directory);
         let mut headset = None;
-        if vr {
+        if let Some(stops) = &mut stops {
             let game = game_runtime::profile::Game::Steam { app_id };
             crate::vr::offered(&self.places.library, game, install)?;
-            headset = Some(crate::vr::begin(self.places, self.out).await?);
+            headset = Some(crate::vr::begin(self.places, stops, self.out).await?);
         }
         crate::engine::announce_switch(self.places, self.out, app_id, Some(install));
         installations.launch(installed.id.clone());
@@ -573,6 +577,16 @@ impl Steam<'_> {
                         if host != HostFeatures::default() && matches!(event, Event::Starting { .. }) {
                             let HostFeatures { free_pointer, shared_textures } = game_runtime::launch_settings::enabled_host_features();
                             self.tell(Event::HostFeatures { app_id, free_pointer, shared_textures });
+                        }
+                        if let Some(headset) = &mut headset
+                            && matches!(event, Event::Starting { .. })
+                        {
+                            headset.started().await;
+                        }
+                        if let Some(stops) = &stops
+                            && matches!(event, Event::Running { .. })
+                        {
+                            stops.hold(false);
                         }
                         self.tell(event);
                     }
@@ -607,6 +621,19 @@ impl Steam<'_> {
                 _ = installations.changed(installed.revision) => {}
                 _ = sessions.changed(running.revision) => {}
                 event = told(&mut headset) => self.tell(event),
+                () = given_up(&mut stops) => {
+                    // Wherever the start is: before its supervisor has it, with it, or its game about to appear.
+                    installations.cancel(game.clone());
+                    let mut state = sessions.state();
+                    let over = async {
+                        while let Some(active) = state.active.take() {
+                            let _ = sessions.force_quit(active.id).await;
+                            state = sessions.changed(state.revision).await;
+                        }
+                    };
+                    let _ = tokio::time::timeout(GIVEN_UP, over).await;
+                    break Err(Failure::new(CANCELLED, "The start was given up: no game was started."));
+                }
             }
             // The sessions last: they settle before the launch lets go.
             installed = installations.state();
@@ -727,6 +754,14 @@ impl Steam<'_> {
             ended_by_request: played.is_none_or(|played| played.ended_by_obelisk),
         });
         Ok(())
+    }
+}
+
+/// Waits until a start in VR is given up; for ever for another one.
+async fn given_up(stops: &mut Option<Stops>) {
+    match stops {
+        Some(stops) if stops.holds() => stops.asked().await,
+        _ => std::future::pending().await,
     }
 }
 

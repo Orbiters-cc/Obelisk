@@ -81,8 +81,10 @@ impl Adb {
         let tools = &packs::offers().tools;
         let program = match std::env::var_os(PROGRAM).filter(|program| !program.is_empty()) {
             Some(program) => program.into(),
-            None if tools.present(places) => tools.whole(places).map_err(super::changed)?.join("adb"),
-            None => return Ok(None),
+            None => match tools.whole(places) {
+                Ok(folder) => folder.join("adb"),
+                Err(_) => return Ok(None),
+            },
         };
         let home = places.vr().join("adb");
         fs::create_dir_all(&home)?;
@@ -137,7 +139,7 @@ impl Adb {
         let mut headset = Headset::none();
         for wait in [0, 300, 700] {
             tokio::time::sleep(Duration::from_millis(wait)).await;
-            headset = self.run(&["devices", "-l"], SOON).await.map_or_else(|_| Headset::none(), |said| read(&said));
+            headset = self.headset_now().await;
             if !matches!(headset.state, State::None | State::Offline) {
                 break;
             }
@@ -147,6 +149,11 @@ impl Adb {
             headset.other_adb = TcpStream::connect_timeout(&usual, Duration::from_millis(200)).is_ok();
         }
         headset
+    }
+
+    /// The same without waiting for it.
+    pub async fn headset_now(&self) -> Headset {
+        self.run(&["devices", "-l"], SOON).await.map_or_else(|_| Headset::none(), |said| read(&said))
     }
 
     pub async fn battery(&self, headset: &Headset) -> Option<u32> {

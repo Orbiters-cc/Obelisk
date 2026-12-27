@@ -62,7 +62,11 @@ fn run(out: &dyn Sink) -> Result<(), Failure> {
         .enable_all()
         .build()
         .map_err(|error| Failure::new(INTERNAL, format!("No runtime could start: {error}.")))?;
-    runtime.block_on(dispatch(invocation.command, &places, &store, out))
+    let done = runtime.block_on(dispatch(invocation.command, &places, &store, out));
+    // What still works on a thread of its own for a start that was given up
+    // is not waited for.
+    runtime.shutdown_background();
+    done
 }
 
 async fn dispatch(

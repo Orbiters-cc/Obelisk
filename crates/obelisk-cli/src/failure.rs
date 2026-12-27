@@ -52,7 +52,10 @@ pub const CODES: &[&str] = &[
     VR_BUSY,
     VR_NO_CONNECTION,
     VR_FAILED,
+    VR_UPDATE_NEEDED,
+    DAMAGED_DOWNLOAD,
     NO_HEADSET,
+    HEADSET_OFFLINE,
     UNAUTHORIZED,
     SEVERAL_HEADSETS,
     UNSUPPORTED_HEADSET,
@@ -106,7 +109,10 @@ pub const VR_UNAVAILABLE: &str = "vr_unavailable";
 pub const VR_BUSY: &str = "vr_busy";
 pub const VR_NO_CONNECTION: &str = "vr_no_connection";
 pub const VR_FAILED: &str = "vr_failed";
+pub const VR_UPDATE_NEEDED: &str = "vr_update_needed";
+pub const DAMAGED_DOWNLOAD: &str = "damaged_download";
 pub const NO_HEADSET: &str = "no_headset";
+pub const HEADSET_OFFLINE: &str = "headset_offline";
 pub const UNAUTHORIZED: &str = "unauthorized";
 pub const SEVERAL_HEADSETS: &str = "several_headsets";
 pub const UNSUPPORTED_HEADSET: &str = "unsupported_headset";

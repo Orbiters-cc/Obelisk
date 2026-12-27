@@ -1,6 +1,6 @@
 //! `vr try`: Obelisk's own small world on the headset, by the way every game
 //! goes, without Steam, an account or a game.
-use super::packs;
+use super::{packs, session::Stops};
 use crate::{
     events::{Event, Sink},
     failure::{Failure, LAUNCH_FAILED},
@@ -14,26 +14,47 @@ const APP: u32 = 0;
 pub async fn show(places: &Places, seconds: u32, out: &dyn Sink) -> Result<(), Failure> {
     places.require_helpers()?;
     places.open_library()?;
-    super::look(places).await?;
+    let mut stops = Stops::new()?;
+    super::look(places, &mut stops).await?;
     out.emit(Event::Preparing { app_id: APP });
-    let mut session = Some(super::begin(places, out).await?);
+    let mut session = Some(super::begin(places, &mut stops, out).await?);
     let locations = super::engine_locations(places);
     let files = packs::offers().runtime.place(places).join("world");
     let ended = async {
         let failed = |failure: game_runtime::sessions::Failure| Failure::engine(LAUNCH_FAILED, failure.to_string());
         let (sessions, mut playing) = world::launch(&locations, &files, seconds).await.map_err(failed)?;
         let mut revision = 0;
-        let mut running = false;
+        let (mut started, mut running) = (false, false);
         loop {
             tokio::select! {
                 now = sessions.changed(revision) => {
                     revision = now.revision;
+                    if let Some(headset) = &mut session
+                        && now.active.as_ref().is_some_and(|active| active.observed)
+                        && !started
+                    {
+                        started = true;
+                        headset.started().await;
+                    }
                     if let Some(active) = now.active.filter(|active| active.phase == Phase::Running && !running) {
                         running = true;
+                        stops.hold(false);
                         out.emit(Event::Running { app_id: APP, pid: None, session_id: Some(active.id) });
                     }
                 }
                 event = crate::steam::told(&mut session) => out.emit(event),
+                () = stops.asked(), if stops.holds() => {
+                    let over = async {
+                        let mut state = sessions.state();
+                        while let Some(active) = state.active {
+                            let its = sessions.clone();
+                            let _ = tokio::task::spawn_blocking(move || its.force_quit(&active.id)).await;
+                            state = sessions.changed(state.revision).await;
+                        }
+                    };
+                    let _ = tokio::time::timeout(crate::steam::GIVEN_UP, over).await;
+                    return Err(super::given_up());
+                }
                 over = &mut playing => {
                     over.map_err(failed)?;
                     break;

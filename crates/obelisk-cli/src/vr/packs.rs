@@ -3,7 +3,7 @@
 //! Google's platform-tools; and the app the headset gets. What each must be,
 //! to the byte, is built into this program (`vr/offers.json`), so nothing a
 //! server says is taken on trust.
-use crate::{failure::{Failure, VR_FAILED}, places::Places};
+use crate::{failure::{DAMAGED_DOWNLOAD, Failure, NETWORK}, places::Places};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -74,8 +74,8 @@ impl Offers {
     }
 }
 
-fn failed(what: impl Into<String>) -> Failure {
-    Failure::new(VR_FAILED, what)
+fn damaged(what: impl Into<String>) -> Failure {
+    Failure::new(DAMAGED_DOWNLOAD, what)
 }
 
 impl Offer {
@@ -108,12 +108,9 @@ impl Offer {
         Ok(manifest.files.into_iter().chain([("manifest.json".to_owned(), own)]).collect())
     }
 
-    /// Whether every file is there at its size: quick, for `vr status`.
-    pub fn present(&self, places: &Places) -> bool {
-        let folder = self.place(places);
-        self.listed(&folder).is_ok_and(|files| {
-            files.iter().all(|(name, file)| fs::symlink_metadata(folder.join(name)).is_ok_and(|there| there.is_file() && there.len() == file.size))
-        })
+    /// What it takes on the disk, once it is whole.
+    pub fn taken(&self, places: &Places) -> u64 {
+        self.listed(&self.place(places)).map_or(0, |files| files.values().map(|file| file.size).sum())
     }
 
     /// Whether `folder` holds exactly the files that were offered, exactly as
@@ -136,7 +133,7 @@ impl Offer {
     }
 
     /// `place`, once what lies there is known to be what was offered: asked
-    /// before each start.
+    /// before each start and by `vr status` (its files are few and small).
     pub fn whole(&self, places: &Places) -> Result<PathBuf, String> {
         let folder = self.place(places);
         self.check(&folder).map(|()| folder).map_err(|why| format!("{} {}: {why}", self.name, self.version))
@@ -147,7 +144,7 @@ impl Offer {
         let name = self.address.rsplit('/').next().unwrap_or_default();
         let source = std::env::var(SOURCE).ok().filter(|source| !source.is_empty());
         let address = source.as_ref().map_or_else(|| self.address.clone(), |source| format!("{}/{name}", source.trim_end_matches('/')));
-        let lost = |error: reqwest::Error| failed(format!("{} could not be downloaded: {}", self.name, error.without_url()));
+        let lost = |error: reqwest::Error| Failure::new(NETWORK, format!("{} could not be downloaded: {}", self.name, error.without_url()));
         let client = reqwest::Client::builder()
             .https_only(source.is_none())
             .connect_timeout(Duration::from_secs(20))
@@ -168,7 +165,7 @@ impl Offer {
             told(size);
         }
         if size != self.size || format!("{:x}", digest.finalize()) != self.sha256 {
-            return Err(failed(format!("What was downloaded for {} is not what was expected: nothing of it is used.", self.name)));
+            return Err(damaged(format!("What was downloaded for {} is not what was expected: nothing of it is used.", self.name)));
         }
         Ok(path)
     }
@@ -195,7 +192,7 @@ impl Offer {
         let unfinished = tempfile::Builder::new().prefix(UNFINISHED).tempdir_in(places.vr())?;
         let archive = self.download(unfinished.path(), told).await?;
         let folder = unfinished.path().join("whole");
-        let damaged = |why: String| failed(format!("What was downloaded for {} cannot be used: {why}.", self.name));
+        let damaged = |why: String| damaged(format!("What was downloaded for {} cannot be used: {why}.", self.name));
         if !self.unpack(&archive, &folder)? {
             return Err(damaged("it does not unpack".into()));
         }
@@ -227,9 +224,9 @@ impl Offer {
 /// What a download or an unpacking under way starts with.
 const UNFINISHED: &str = ".new-";
 
-/// What `vr install` would download now.
+/// What `vr install` would download now: what is not there, or not whole.
 pub fn lacking(places: &Places) -> Vec<&'static Offer> {
-    offers().packs().into_iter().filter(|offer| !offer.present(places)).collect()
+    offers().packs().into_iter().filter(|offer| offer.whole(places).is_err()).collect()
 }
 
 /// Installs what lacks, or has changed, telling the bytes that have come of
@@ -240,7 +237,7 @@ pub async fn install(places: &Places, mut told: impl FnMut(u64, u64)) -> Result<
             fs::remove_dir_all(entry.path())?;
         }
     }
-    let lacking: Vec<_> = offers().packs().into_iter().filter(|offer| offer.whole(places).is_err()).collect();
+    let lacking = lacking(places);
     let total = lacking.iter().map(|offer| offer.size).sum();
     let mut before = 0;
     told(0, total);

@@ -7,9 +7,9 @@
 //! killed.
 //!
 //! It tells its events on its standard output, as the command passes them on.
-//! The command says `launch` on its standard input before it starts the game,
-//! and `end` when no game is to be waited for; its end counts as an `end`
-//! too, unless the game was launched and only has to appear.
+//! The command says `started` on its standard input once the game has a
+//! supervisor of its own, and `end` when no game is to be waited for; its end
+//! counts as an `end` too, unless the game was started and only has to appear.
 use super::{adb::Adb, adb::State, lock_file, packs};
 use crate::{
     events::{Event, Sink, VrState},
@@ -57,8 +57,8 @@ file_logging = true
 ";
 const SERVER: &str = "Library/Application Support/OXRSys";
 /// How long the app gets to connect by itself before its wearer is asked to
-/// open it, how long they get, and how long a launched game gets to appear
-/// once the command that launched it is gone.
+/// open it, how long they get, and how long a started game gets to appear
+/// once the command that started it is gone.
 const BY_ITSELF: Duration = Duration::from_secs(20);
 const PATIENCE: Duration = Duration::from_secs(600);
 const APPEARS: Duration = Duration::from_secs(90);
@@ -92,12 +92,15 @@ pub async fn serve(places: &Places, folder: &Path, out: &dyn Sink) -> Result<(),
         _ = ends.recv() => Ok(()),
         _ = hangs.recv() => Ok(()),
     };
-    // Whatever ended it: nothing of it stays.
-    let headset = adb.headset().await;
-    if headset.state == State::Ready {
-        adb.close_app(&headset.serial).await;
-        adb.disconnect(&headset.serial).await;
-    }
+    // Whatever ended it: nothing of it stays. Who gave a start up waits for it.
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        let headset = adb.headset_now().await;
+        if headset.state == State::Ready {
+            adb.close_app(&headset.serial).await;
+            adb.disconnect(&headset.serial).await;
+        }
+    })
+    .await;
     adb.close().await;
     let _ = fs::remove_dir_all(folder);
     drop((alone, changes));
@@ -124,7 +127,7 @@ async fn session(places: &Places, folder: &Path, adb: &Adb, out: &dyn Sink) -> R
 
     let began = Instant::now();
     let (mut asked, mut ready, mut client, mut connected) = (false, false, false, false);
-    let (mut launched, mut left): (bool, Option<Instant>) = (false, None);
+    let (mut started, mut left): (bool, Option<Instant>) = (false, None);
     let (mut figures, mut told_at) = ((0, 0), began);
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -149,6 +152,7 @@ async fn session(places: &Places, folder: &Path, adb: &Adb, out: &dyn Sink) -> R
                     let _ = wanted.send(!client);
                     if connected {
                         tell(if client { VrState::Back } else { VrState::Lost }, None);
+                        figures = (0, 0); // (told anew, the same as before or not)
                     }
                 }
                 Some(News::Client(_)) => {}
@@ -157,10 +161,10 @@ async fn session(places: &Places, folder: &Path, adb: &Adb, out: &dyn Sink) -> R
                     tell(VrState::OpenTheApp, None);
                 }
                 Some(News::Refused) => {}
-                Some(News::Command(line)) if line == "launch" => launched = true,
+                Some(News::Command(line)) if line == "started" => started = true,
                 Some(News::Command(line)) if line == "end" => break Ok(()),
                 Some(News::Command(_)) => {}
-                Some(News::CommandGone) if launched => left = Some(Instant::now()),
+                Some(News::CommandGone) if started => left = Some(Instant::now()),
                 Some(News::CommandGone) => break Ok(()),
             },
             () = &mut cable => {}
@@ -269,7 +273,7 @@ async fn end(host: &mut Child) {
     if let Some(pid) = host.id().and_then(|pid| rustix::process::Pid::from_raw(pid.cast_signed())) {
         let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
     }
-    if tokio::time::timeout(Duration::from_secs(5), host.wait()).await.is_err() {
+    if tokio::time::timeout(Duration::from_millis(1200), host.wait()).await.is_err() {
         let _ = host.kill().await;
     }
 }
@@ -313,6 +317,45 @@ async fn follow_server(log: PathBuf, send: mpsc::UnboundedSender<News>) {
     }
 }
 
+/// SIGTERM to the command that starts a game in VR. While it `hold`s
+/// something that has to be put away, a headset that waits or a game that is
+/// not there yet, it hears of it and gives the start up; otherwise the signal
+/// ends it as it ends every program, and a game that runs goes on.
+pub struct Stops {
+    asked: watch::Receiver<bool>,
+    holds: watch::Sender<bool>,
+}
+
+impl Stops {
+    pub fn new() -> std::io::Result<Self> {
+        let mut signals = signal(SignalKind::terminate())?;
+        let (ask, asked) = watch::channel(false);
+        let (holds, mut held) = watch::channel(false);
+        tokio::spawn(async move {
+            signals.recv().await;
+            ask.send_replace(true);
+            // (without a holder any more the command is about to end, and says why itself)
+            if held.wait_for(|holds| !*holds).await.is_ok() {
+                std::process::exit(128 + rustix::process::Signal::TERM.as_raw());
+            }
+        });
+        Ok(Self { asked, holds })
+    }
+
+    pub fn hold(&self, holds: bool) {
+        self.holds.send_replace(holds);
+    }
+
+    pub fn holds(&self) -> bool {
+        *self.holds.borrow()
+    }
+
+    /// Returns once it was asked to give up.
+    pub async fn asked(&mut self) {
+        let _ = self.asked.wait_for(|asked| *asked).await;
+    }
+}
+
 /// The session as the command that starts the game sees it.
 pub struct Session {
     process: Child,
@@ -325,7 +368,7 @@ pub struct Session {
 impl Session {
     /// Starts it and waits until the headset is connected, telling `out` what
     /// its wearer has to do. Whatever ends this process meanwhile ends it.
-    pub async fn connect(places: &Places, out: &dyn Sink) -> Result<Self, Failure> {
+    pub async fn connect(places: &Places, stops: &mut Stops, out: &dyn Sink) -> Result<Self, Failure> {
         // Short: a socket's path has 104 bytes.
         let folder = tempfile::Builder::new().prefix("obelisk-vr-").tempdir()?.keep();
         let mut process = Command::new(std::env::current_exe()?)
@@ -341,7 +384,14 @@ impl Session {
         let lines = BufReader::new(process.stdout.take().expect("piped")).lines();
         let mut session = Self { process, says, lines, folder, over: false };
         let failure = loop {
-            match session.next().await {
+            let next = tokio::select! {
+                next = session.next() => next,
+                () = stops.asked() => {
+                    session.end(out).await;
+                    return Err(super::given_up());
+                }
+            };
+            match next {
                 Ok(Some(event)) => {
                     let connected = matches!(event, Event::Vr { state: VrState::Connected, .. });
                     out.emit(event);
@@ -361,9 +411,9 @@ impl Session {
         &self.folder
     }
 
-    /// The game is launched from here on.
-    pub async fn launching(&mut self) {
-        let _ = self.says.write_all(b"launch\n").await;
+    /// The game has a supervisor, and comes whether this process lasts or not.
+    pub async fn started(&mut self) {
+        let _ = self.says.write_all(b"started\n").await;
     }
 
     /// What it tells next; none once it is over.

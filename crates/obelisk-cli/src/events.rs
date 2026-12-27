@@ -98,13 +98,17 @@ pub struct VrPack {
     pub version: Option<String>,
     /// Another version is there than this program uses: `vr install` replaces it.
     pub update: bool,
-    /// What `vr install` would download now, Google's tools included.
+    /// Before it is there, what `vr install` downloads for it; then, what it
+    /// takes on the disk.
     pub bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct VrTools {
     pub installed: bool,
+    pub bytes: u64,
+    /// Where Google says what they may be used for.
+    pub terms: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]

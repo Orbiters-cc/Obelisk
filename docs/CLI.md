@@ -169,7 +169,7 @@ Starts the installed Windows build as the app's Play does and stays attached unt
 
 `--free-pointer` and `--shared-textures` (from 0.1.15) ask two of the engine's programs on the Mac's side for something more, for this launch only: see [What a launch can ask of the engine](#what-a-launch-can-ask-of-the-engine). Without them a game has neither, whatever its profile or its launch settings say, and nothing keeps them. A game whose engine or graphics has none of it (a development runtime or Rosetta's Wine; for `--shared-textures` also D3DMetal) starts without it: the launch is never refused for it, and a [`host_features`](#host_features) event says what it is given. From 0.1.16 callers can ask on the first start even if [`status`](#status-1) lists the options only in `play_options_after_repair`. Alternatively, run `engine repair` while idle and read `status` again. With older programs, ask only for options in `play_options`: an unknown option refuses the whole start (`usage`). An automatic install during `steam play` does not add options the caller omitted.
 
-`--vr` (from 0.1.17) shows the game on the headset at the USB cable: see [VR](#vr). Before anything is started it fails with `vr_not_installed`, `no_headset`, `unauthorized`, `several_headsets`, `unsupported_headset`, `headset_app_missing`, `vr_busy` or, for a game whose launch settings name another engine or D3DMetal, `vr_unavailable`. [`vr`](#vr-1) events tell where the headset stands; the game starts only once it is connected.
+`--vr` (from 0.1.17) shows the game on the headset at the USB cable: see [VR](#vr). Before anything is started it fails with `vr_not_installed`, `vr_update_needed`, `no_headset`, `headset_offline`, `unauthorized`, `several_headsets`, `unsupported_headset`, `headset_app_missing`, `vr_busy` or, for a game whose launch settings name another engine or D3DMetal, `vr_unavailable`. [`vr`](#vr-1) events tell where the headset stands; the game starts only once it is connected, so that of the game's own events only `preparing` comes before `connected`. SIGTERM gives such a start up for as long as its game does not run: within 3 seconds nothing of it is left, no game comes, and the command fails with `cancelled`. Once the game runs the signal ends the command alone, as for every start.
 
 All six come before `--`, in any order.
 
@@ -209,11 +209,11 @@ Tells one [`vr_status`](#vr_status) event: what VR needs on this Mac and what of
 
 ### `vr install`
 
-Downloads what is missing or not as it was installed, checks each file's size and SHA-256 (and Google's signature of `adb`), and puts it in the library's `VR` folder, whole or not at all. [`progress`](#progress) with the phase `vr`, then [`done`](#done). It can be repeated: with all of it there it only checks. It fails with `vr_busy` during a VR session, `network`, or `vr_failed`.
+Downloads what is missing or not as it was installed, checks each file's size and SHA-256 (and Google's signature of `adb`), and puts it in the library's `VR` folder, whole or not at all. [`progress`](#progress) with the phase `vr`, then [`done`](#done). It can be repeated: with all of it there it only checks. It fails with `game_running` while a game is shown on the headset, `network`, `damaged_download` (what came is not the file it should be: nothing of it is used), `no_space` or `vr_failed`.
 
 ### `vr headset install` and `vr headset remove`
 
-Puts the streaming app on the one headset at the cable, or takes it off, for a person who asked for it: no other command changes anything on a headset. `progress` while the app downloads, then `done`. It fails with `vr_not_installed` (Google's tools are missing), `no_headset`, `unauthorized`, `several_headsets`, `unsupported_headset`, `no_space`, `refused_by_headset` or `vr_failed`.
+Puts the streaming app on the one headset at the cable, or takes it off, for a person who asked for it: no other command changes anything on a headset. `progress` while the app downloads, then `done`. It fails with `vr_not_installed` (Google's tools are missing), `no_headset`, `headset_offline`, `unauthorized`, `several_headsets`, `unsupported_headset`, `no_space`, `refused_by_headset`, `network`, `damaged_download` or `vr_failed`.
 
 ### `vr try [--seconds <n>]`
 
@@ -221,7 +221,7 @@ Shows a small world of Obelisk's own on the headset for that long (5 to 3600 sec
 
 ### `vr remove`
 
-Takes everything of VR off this Mac: the library's `VR` folder, what a start in VR put into the prefixes of games, and the test world with its prefix. The app on the headset stays (`vr headset remove`). It fails with `vr_busy` during a VR session and with `game_running` while a game of the library runs.
+Takes everything of VR off this Mac: the library's `VR` folder, what a start in VR put into the prefixes of games, and the test world with its prefix. The app on the headset stays (`vr headset remove`). It fails with `game_running` while a game of the library runs or is shown on the headset.
 
 ### `settings prereleases on|off`
 
@@ -424,8 +424,8 @@ Told at most every 250 ms while [`engine repair`](#engine-repair) downloads and 
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `pack` | object | Obelisk's VR runtime, its streaming server and the OpenVR layer, as one thing: `installed` (boolean), `version` (string or null: of what is there), `update` (boolean: another version is there than this program uses; `vr install` replaces it), `bytes` (number: what `vr install` would download now, Google's tools included). |
-| `tools` | object | `installed` (boolean): Google's Android platform tools. |
+| `pack` | object | Obelisk's VR runtime, its streaming server and the OpenVR layer, as one thing: `installed` (boolean), `version` (string or null: of what is there), `update` (boolean: another version is there than this program uses; `vr install` replaces it), `bytes` (number: before it is there, what `vr install` downloads for it; afterwards, what it takes on the disk). |
+| `tools` | object | Google's Android platform tools: `installed` (boolean), `bytes` (number, as the pack's), `terms` (string: the address of Google's terms for them). |
 | `headset` | object | `state`: `none` (also when the tools are missing), `unauthorized` (the headset asks its wearer whether this Mac may), `offline`, `several`, `unsupported` (a device that is no Quest) or `ready`; `model` (string) and `battery` (number, percent), null when they are not known; `other_adb` (true, or absent): no headset is seen and another program's adb runs on this Mac, which may hold it. |
 | `app` | object or absent | Only with `ready`: `installed` (boolean), `version` (string, null when it is not installed) and `known` (boolean: it is the very build `vr headset install` puts there). |
 | `running` | boolean | A VR session runs in this library. |
@@ -436,7 +436,7 @@ During `steam play --vr` and `vr try`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `state` | string | `starting`; `open_the_app`: the headset did not open its app by itself, its wearer has to (Library, Unknown Sources, OXRSys); `connected`; `lost`: the cable or the app went, the game goes on; `back`; `ended`. `ended` may come after `exited`. |
+| `state` | string | `starting`; `open_the_app`: the headset did not open its app by itself, its wearer has to (Library, Unknown Sources, OXRSys); `connected`; `lost`: the cable or the app went, the game goes on; `back`; `ended`, which may come after `exited`. `ended` while the game runs: what shows it on the headset ended (`VR/home/vrhost.log` in the library); it is not started again, and the game is left as it is. |
 | `fps` | number or absent | The pictures the game draws a second. |
 | `rate` | number or absent | The pictures the headset shows a second. |
 
@@ -472,7 +472,7 @@ An engine reason with a code of its own keeps it whatever the command was doing;
 | `login_expired` | The sign-in expired before it was approved. |
 | `rate_limited` | Steam asks to wait before another sign-in. |
 | `login_failed` | The sign-in failed for the reason in `key`. |
-| `network` | Steam could not be reached. |
+| `network` | Steam, or the server of a VR download, could not be reached. |
 | `steam_failed` | Steam refused or failed a request, for the reason in `key`. |
 | `not_owned` | The account does not own the game. |
 | `no_windows_build` | The game has no Windows build the account can install. |
@@ -480,10 +480,10 @@ An engine reason with a code of its own keeps it whatever the command was doing;
 | `busy` | Another operation holds the game: a game runs (for `engine repair`, anything of the library's engine, or it cannot be told), a Transfer of the game runs, or another process installs it. |
 | `already_running` | A game of that app already runs. |
 | `another_game_running` | Another Steam game runs in this library. |
-| `game_running` | `steam logout` while a game of the account runs. |
+| `game_running` | `steam logout` while a game of the account runs; `vr install` and `vr remove` while a game is shown on the headset, `vr remove` while any runs. |
 | `not_running` | `steam quit` while no game of that app runs. |
 | `session_recovery_failed` | The Game session a previous run left could not be reached within 20 seconds. |
-| `cancelled` | The Transfer or the launch was cancelled before it ended. |
+| `cancelled` | The Transfer or the launch was cancelled before it ended, or a start in VR was given up. |
 | `install_failed` | The installation failed for the reason in `key`, or in `message` for the games folder. |
 | `launch_failed` | The launch failed before the game started, for the reason in `key`. |
 | `session_failed` | The Game session failed after the game ran, for the reason in `key`. It follows `exited`. |
@@ -498,16 +498,19 @@ An engine reason with a code of its own keeps it whatever the command was doing;
 | `other_session` | `steam quit --session`: the game of the app runs in another Game session than the one named. Nothing was asked to end. |
 | `settings_failed` | The setting could not be kept in the library. |
 | `vr_not_installed` | What VR needs is not on this Mac, or not as it was installed: `vr install`. |
+| `vr_update_needed` | What VR needs is on this Mac in another version than this program uses: `vr install`. |
 | `vr_unavailable` | The game cannot be shown on a headset: its launch settings name another engine or D3DMetal, or a development runtime is in place. |
 | `vr_busy` | A VR session runs in this library, or VR is being installed or removed. |
 | `vr_no_connection` | The headset did not connect within ten minutes. No game was started. |
-| `vr_failed` | Something else of VR failed, as `message` says: a download that is not the file it should be, a host program that ended. |
+| `vr_failed` | Something else of VR failed, as `message` says. |
+| `damaged_download` | What was downloaded is not the file it should be. Nothing of it is used. |
 | `no_headset` | No headset answers at the USB cable. |
+| `headset_offline` | The headset is at the cable and does not answer: plug it in again. |
 | `unauthorized` | The headset's wearer has not allowed this Mac yet: the question is in the headset. |
 | `several_headsets` | More than one Android device is at the cable. |
 | `unsupported_headset` | The device at the cable is no Meta Quest. |
 | `headset_app_missing` | The streaming app is not on the headset: `vr headset install`. |
-| `no_space` | The headset has no room for the app. |
+| `no_space` | The headset has no room for the app (`vr headset install`), or this Mac none for the files. |
 | `refused_by_headset` | The headset did not take the app, for the reason in `message`. |
 
 ## Keyboard layout
