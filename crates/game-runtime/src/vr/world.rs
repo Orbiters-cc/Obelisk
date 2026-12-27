@@ -61,10 +61,13 @@ impl SignIn<Gog> for Nobody {
     }
 }
 
-/// Starts the world of `source` on the headset of the session that
-/// `launch_settings::ask_vr` named, and returns the Game sessions that follow
-/// it until it ends.
-pub async fn launch(locations: &Locations, source: &Path, seconds: u32) -> Result<Arc<Sessions<Gog>>, Failure> {
+/// The Game sessions a start shows on, and the start itself, which has to be
+/// awaited and is over when the world is.
+pub type Launch = (Arc<Sessions<Gog>>, BoxFuture<'static, Result<(), Failure>>);
+
+/// Readies the world of `source` for the headset of the session that
+/// `launch_settings::ask_vr` named.
+pub async fn launch(locations: &Locations, source: &Path, seconds: u32) -> Result<Launch, Failure> {
     let install = install(locations);
     lay(&install, source, seconds).map_err(failed)?;
     let (records, helper) = (locations.gog_sessions.clone(), locations.helper.clone());
@@ -82,18 +85,21 @@ pub async fn launch(locations: &Locations, source: &Path, seconds: u32) -> Resul
     let game = profile::Game::Gog { product_id: PRODUCT };
     let settings = launch_settings::of_the_vr_world(launch_settings::of(&locations.library, game, &install, None));
     let windows = wine::Installation::new(locations, game, &install, settings).map_err(failed)?;
-    let configuration = |prefix| Configuration {
-        home: locations.home.clone(),
-        install: install.clone(),
-        session_directory: locations.gog_sessions.clone(),
-        helper: locations.helper.clone(),
-        product_id: PRODUCT.to_owned(),
-        platform: Platform::Windows,
-        title: NAME.to_owned(),
-        prefix,
-    };
-    launch_shell::hand_off(admission, Some(windows), locations, configuration, Nobody).await?;
-    Ok(sessions)
+    let locations = locations.clone();
+    let playing = Box::pin(async move {
+        let configuration = |prefix| Configuration {
+            home: locations.home.clone(),
+            install: install.clone(),
+            session_directory: locations.gog_sessions.clone(),
+            helper: locations.helper.clone(),
+            product_id: PRODUCT.to_owned(),
+            platform: Platform::Windows,
+            title: NAME.to_owned(),
+            prefix,
+        };
+        launch_shell::hand_off(admission, Some(windows), &locations, configuration, Nobody).await
+    });
+    Ok((sessions, playing))
 }
 
 /// Takes the world away, with its prefix.
