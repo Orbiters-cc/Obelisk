@@ -84,7 +84,8 @@ fn running(places: &Places) -> bool {
 fn alone(places: &Places) -> Result<fs::File, Failure> {
     let lock = lock_file(places, CHANGING)?;
     if lock.try_lock().is_err() {
-        return Err(if running(places) { Failure::new(GAME_RUNNING, "A game is shown on the headset: quit it first.") } else { busy() });
+        not_worn(places)?;
+        return Err(busy());
     }
     Ok(lock)
 }
@@ -102,6 +103,7 @@ pub async fn run(command: Vr, places: &Places, out: &dyn Sink) -> Result<(), Fai
             Ok(())
         }
         Vr::HeadsetInstall => {
+            not_worn(places)?;
             let app = &packs::offers().app;
             // Before the download: nothing is fetched for a headset that is not there.
             let (adb, headset) = with_headset(places).await?;
@@ -117,6 +119,7 @@ pub async fn run(command: Vr, places: &Places, out: &dyn Sink) -> Result<(), Fai
             done.map(|()| out.emit(Event::VrDone))
         }
         Vr::HeadsetRemove => {
+            not_worn(places)?;
             let (adb, headset) = with_headset(places).await?;
             let done = async {
                 if adb.app(&headset).await.map_err(|said| refused(&said))?.installed {
@@ -206,6 +209,14 @@ fn unusable(headset: &Headset) -> Option<Failure> {
         State::Unsupported => (UNSUPPORTED_HEADSET, "What is at the cable is no headset the streaming app runs on."),
     };
     Some(Failure::new(code, why))
+}
+
+/// Refuses while a game is shown on the headset, whose app is not to change.
+fn not_worn(places: &Places) -> Result<(), Failure> {
+    match running(places) {
+        true => Err(Failure::new(GAME_RUNNING, "A game is shown on the headset: quit it first.")),
+        false => Ok(()),
+    }
 }
 
 /// adb, and the one headset that lets this Mac in.

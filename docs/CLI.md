@@ -213,7 +213,7 @@ Downloads what is missing or not as it was installed, checks each file's size an
 
 ### `vr headset install` and `vr headset remove`
 
-Puts the streaming app on the one headset at the cable, or takes it off, for a person who asked for it: no other command changes anything on a headset. `progress` while the app downloads, then `done`. It fails with `vr_not_installed` (Google's tools are missing), `no_headset`, `headset_offline`, `unauthorized`, `several_headsets`, `unsupported_headset`, `no_space`, `refused_by_headset`, `network`, `damaged_download` or `vr_failed`.
+Puts the streaming app on the one headset at the cable, or takes it off, for a person who asked for it: no other command changes anything on a headset. `progress` while the app downloads, then `done`. It fails with `vr_not_installed` (Google's tools are missing), `game_running` while a game is shown on the headset, `no_headset`, `headset_offline`, `unauthorized`, `several_headsets`, `unsupported_headset`, `no_space`, `refused_by_headset`, `network`, `damaged_download` or `vr_failed`.
 
 ### `vr try [--seconds <n>]`
 
@@ -480,7 +480,7 @@ An engine reason with a code of its own keeps it whatever the command was doing;
 | `busy` | Another operation holds the game: a game runs (for `engine repair`, anything of the library's engine, or it cannot be told), a Transfer of the game runs, or another process installs it. |
 | `already_running` | A game of that app already runs. |
 | `another_game_running` | Another Steam game runs in this library. |
-| `game_running` | `steam logout` while a game of the account runs; `vr install` and `vr remove` while a game is shown on the headset, `vr remove` while any runs. |
+| `game_running` | `steam logout` while a game of the account runs; the `vr` commands that install or remove while a game is shown on the headset, `vr remove` while any runs. |
 | `not_running` | `steam quit` while no game of that app runs. |
 | `session_recovery_failed` | The Game session a previous run left could not be reached within 20 seconds. |
 | `cancelled` | The Transfer or the launch was cancelled before it ended, or a start in VR was given up. |
