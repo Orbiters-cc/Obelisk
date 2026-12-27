@@ -89,23 +89,27 @@ pub async fn serve(places: &Places, folder: &Path, out: &dyn Sink) -> Result<(),
     let adb = Adb::open(places).await?.ok_or_else(super::not_installed)?;
     let told = tokio::select! {
         told = session(places, folder, &adb, out) => told,
-        _ = ends.recv() => Ok(()),
-        _ = hangs.recv() => Ok(()),
+        _ = ends.recv() => { put_away(&adb).await; Ok(()) }
+        _ = hangs.recv() => { put_away(&adb).await; Ok(()) }
     };
-    // Whatever ended it: nothing of it stays. Who gave a start up waits for it.
-    let _ = tokio::time::timeout(Duration::from_secs(1), async {
-        let headset = adb.headset_now().await;
-        if headset.state == State::Ready {
-            adb.close_app(&headset.serial).await;
-            adb.disconnect(&headset.serial).await;
-        }
-    })
-    .await;
+    // Whatever ended it: nothing of it stays.
     adb.close().await;
     let _ = fs::remove_dir_all(folder);
     drop((alone, changes));
     out.emit(Event::Vr { state: VrState::Ended, fps: None, rate: None });
     told
+}
+
+/// Closes the app on the headset and takes back the way through the cable.
+/// Who gave a start up waits for it, so not for long.
+async fn put_away(adb: &Adb) {
+    let _ = tokio::time::timeout(Duration::from_millis(1800), async {
+        let headset = adb.headset_now().await;
+        if headset.state == State::Ready {
+            tokio::join!(adb.close_app(&headset.serial), adb.disconnect(&headset.serial));
+        }
+    })
+    .await;
 }
 
 async fn session(places: &Places, folder: &Path, adb: &Adb, out: &dyn Sink) -> Result<(), Failure> {
@@ -121,7 +125,7 @@ async fn session(places: &Places, folder: &Path, adb: &Adb, out: &dyn Sink) -> R
     tokio::spawn(follow_server(home.join(SERVER).join("oxrsys-runtime.log"), send.clone()));
     // Looked at while the app is not there; adb's slowness holds up nothing else.
     let (wanted, wants) = watch::channel(true);
-    let mut cable = std::pin::pin!(keep_cable(adb, wants, send));
+    let mut cable = Box::pin(keep_cable(adb, wants, send));
     // The wearer touches neither keyboard nor mouse: the Mac stays awake.
     let _awake = Command::new("/usr/bin/caffeinate").args(["-di", "-w", &std::process::id().to_string()]).kill_on_drop(true).spawn();
 
@@ -189,7 +193,8 @@ async fn session(places: &Places, folder: &Path, adb: &Adb, out: &dyn Sink) -> R
             tell(VrState::Connected, None);
         }
     };
-    end(&mut host).await;
+    drop(cable); // (what it still does with adb ends here)
+    tokio::join!(end(&mut host), put_away(adb));
     ended
 }
 

@@ -120,6 +120,11 @@ impl Adb {
             Ok(Err(error)) => return Err(error.to_string()),
             _ => return Err("adb's server does not start".into()),
         }
+        self.ask(arguments, timeout).await
+    }
+
+    /// The same of a server that runs.
+    async fn ask(&self, arguments: &[&str], timeout: Duration) -> Result<String, String> {
         let output = tokio::time::timeout(timeout, self.command(arguments).output())
             .await
             .map_err(|_| format!("adb gave no answer within {} s", timeout.as_secs()))?
@@ -198,9 +203,8 @@ impl Adb {
     }
 
     pub async fn disconnect(&self, serial: &str) {
-        for port in PORTS {
-            let _ = self.run(&["-s", serial, "reverse", "--remove", &format!("tcp:{port}")], SOON).await;
-        }
+        // (all there are: the server that made them is this library's own)
+        let _ = self.ask(&["-s", serial, "reverse", "--remove-all"], SOON).await;
     }
 
     /// Opens the app, or brings it back to its wearer.
@@ -210,7 +214,7 @@ impl Adb {
     }
 
     pub async fn close_app(&self, serial: &str) {
-        let _ = self.shell(serial, &format!("am force-stop {APP}"), SOON).await;
+        let _ = self.ask(&["-s", serial, "shell", &format!("am force-stop {APP}")], SOON).await;
     }
 
     /// Ends the server, unless another command of this library uses it.
