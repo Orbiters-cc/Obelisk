@@ -30,6 +30,8 @@ VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$PROJECT_ROOT/crates/obelisk-cl
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$ ]] || { echo "obelisk-cli has no version." >&2; exit 1; }
 NAME="obelisk-cli-$VERSION-arm64"
 
+# What a panic says of a source file names no folder of whoever builds.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$PROJECT_ROOT=/obelisk --remap-path-prefix=$HOME=/home"
 cargo build --locked --manifest-path "$PROJECT_ROOT/Cargo.toml" -p obelisk-cli --release \
     --target aarch64-apple-darwin
 NATIVE_TARGET="$PROJECT_ROOT/build/steam-native-target"
