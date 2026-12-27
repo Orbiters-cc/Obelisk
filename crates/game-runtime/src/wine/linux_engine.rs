@@ -86,6 +86,9 @@ const TRANSLATION_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 /// gives them a second.
 const LAUNCHER_GRACE: Duration = Duration::from_secs(2);
 
+/// How Wine loads what Obelisk brings, whatever the game.
+const WINE_OVERRIDES: &str = "mscoree,mshtml=;winemenubuilder.exe=d;d3d11,dxgi,d3d12=n";
+
 /// Voile's Linux engine.
 pub(super) struct LinuxEngine;
 
@@ -197,6 +200,11 @@ impl Adapter for LinuxEngine {
         if !copy.exists() {
             fs::copy(&neptune, copy)?;
         }
+        // A flat start finds nothing of an earlier one in VR.
+        match &config.settings.vr {
+            Some(vr) => crate::vr::install(&config.prefix, vr)?,
+            None => drop(crate::vr::remove(&config.prefix)?),
+        }
         crate::wine::log_folder(config);
         translate_d3dmetal(config, &locations.helpers);
         Ok(pin)
@@ -258,6 +266,9 @@ impl Adapter for LinuxEngine {
         }
         if config.settings.host.shared_textures {
             arguments.extend(["--shared-textures".to_owned(), "on".to_owned()]);
+        }
+        if let Some(vr) = &config.settings.vr {
+            arguments.extend(["--vr".to_owned(), vr.session.to_string_lossy().into_owned()]);
         }
         for (path, folder) in &guest.binds {
             arguments.push("--bind".to_owned());
@@ -401,13 +412,16 @@ fn guest_environment(config: &Config) -> Vec<(String, String)> {
         ("WINEDEBUG", config.debug_channels()),
         (
             "WINEDLLOVERRIDES",
-            config
-                .with_profile_overrides("mscoree,mshtml=;winemenubuilder.exe=d;d3d11,dxgi,d3d12=n"),
+            config.with_profile_overrides(&match config.settings.vr {
+                None => WINE_OVERRIDES.to_owned(),
+                Some(_) => format!("{WINE_OVERRIDES};{}", crate::vr::OVERRIDE),
+            }),
         ),
         ("VTEST_SOCKET_NAME", "/run/obelisk/vtest.sock".into()),
         ("NPT_DEBUG", "force_vtest".into()),
     ];
     own.into_iter()
+        .chain(config.settings.vr.iter().flat_map(|_| crate::vr::environment()))
         .map(|(name, value)| (name.to_owned(), value))
         .chain(locale)
         .chain(config.settings.variables.clone())

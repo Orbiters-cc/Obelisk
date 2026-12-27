@@ -19,6 +19,8 @@
 #                             the pointer does (default off: it holds it whenever the Wine driver asks)
 #   --shared-textures on|off  whether the render server gives the game's shared textures handles and local programs their
 #                             frames (default off: it refuses the handles; DXMT only)
+#   --vr FOLDER               the game shows on a headset: FOLDER is the VR session's, which holds vrhost's link file (default:
+#                             none; with DXMT only)
 #   --bind GUEST=HOST[:ro]    a folder the guest also sees, at GUEST, whose parent exists in the root
 #   --env NAME=VALUE          a variable of the guest
 #   --pass NAME               this script's variable NAME, when set, as a variable of the guest
@@ -42,10 +44,10 @@ fi
 # inserts it into the system tools this script runs (mkdir, tr, tail), which are arm64e and abort without that slice.
 unset DYLD_INSERT_LIBRARIES
 # The render server's alone, and only when this launch asks for it (below).
-unset NPT_SHARED_PUBLISH
+unset NPT_SHARED_PUBLISH NPT_SHARED_INPLACE
 runtime=$1 home=$2 install=$3 cwd=$4
 shift 4
-graphics=dxmt render_percent= game_mode=on free_pointer=off shared_textures=off binds= guest_env=()
+graphics=dxmt render_percent= game_mode=on free_pointer=off shared_textures=off vr= binds= guest_env=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do
     [ $# -ge 2 ] || exit 2
     case $1 in
@@ -54,6 +56,7 @@ while [ $# -gt 0 ] && [ "$1" != "--" ]; do
     --game-mode) game_mode=$2 ;;
     --free-pointer) free_pointer=$2 ;;
     --shared-textures) shared_textures=$2 ;;
+    --vr) vr=$2 ;;
     --bind) binds="$binds;$2" ;;
     --env) guest_env+=(--env "$2") ;;
     --pass)
@@ -95,14 +98,14 @@ mkdir -m 700 "$sockets" || exit 1
 # its own beside that one: the game sees the first (at /run/obelisk) and not this one. Only a launch that asks for one of them
 # has it, and one that cannot have it starts without them.
 host=
-if [ "$free_pointer" = on ] || [ "$shared_textures" = on ]; then
+if [ "$free_pointer" = on ] || [ "$shared_textures" = on ] || [ -n "$vr" ]; then
     host=$sockets.host
     mkdir -m 700 "$host" && mkdir -m 700 "$host/shared" || host=
 fi
 wsd_options=() publish=
 [ "$free_pointer" = on ] && wsd_options+=(--free-unconfined-pointer)
 [ "$free_pointer" = on ] && [ -n "$host" ] && wsd_options+=(--pointer-socket "$host/pointer.sock")
-[ "$shared_textures" = on ] && [ -n "$host" ] && publish=$host/shared
+{ [ "$shared_textures" = on ] || [ -n "$vr" ]; } && [ -n "$host" ] && publish=$host/shared
 
 helpers=()
 game=
@@ -125,6 +128,15 @@ finish() {
 }
 trap 'finish; trap - EXIT; exit 143' TERM INT HUP
 trap finish EXIT
+
+# A launch in VR: the session's link file, which vrhost made and maps, is one the game sees too (/run/obelisk/vr-link, by
+# which its OpenXR runtime finds vrhost), vrhost is led to the render server's textures, and learns whom to follow. Without
+# all of it there is no VR, and nothing starts: a game that looks for a headset and finds none is not what was asked for.
+if [ -n "$vr" ]; then
+    { [ -n "$publish" ] && ln "$vr/vr-link" "$sockets/vr-link" && ln -s "$sockets_root/$publish" "$vr/shared" &&
+        printf '%s\n' $$ >"$vr/launcher.new" && mv "$vr/launcher.new" "$vr/launcher"; } ||
+        { echo "obelisk-vr: the VR session in $vr cannot be joined" >&2; exit 1; }
+fi
 
 # wsd runs from an application bundle named after the game: macOS takes the name in the menu bar, the Dock and
 # Cmd-Tab from it (the game gives the icon). The bundle keeps one place per game, so Launch Services sees one app.
@@ -216,12 +228,14 @@ if [ "$graphics" = d3dmetal ]; then
 else
     dxmt="$runtime/graphics/dxmt-native.framework/Versions/A/dxmt-native"
     [ -n "$publish" ] && export NPT_SHARED_PUBLISH="$publish"
+    # The headset's pictures are textures without a type of their own, published in place.
+    [ -n "$vr" ] && export NPT_SHARED_INPLACE=1
     RENDER_SERVER_EXEC_PATH="$render" NPT_BACKEND=dxmt \
         NPT_D3D11_LIBRARY_PATH="$dxmt" NPT_DXGI_LIBRARY_PATH="$dxmt" NPT_D3D12_LIBRARY_PATH="$dxmt" \
         "$runtime/graphics/bin/virgl_test_server" --no-virgl --no-fork --socket-path "$sockets/vtest.sock" 9>&- &
 fi
 helpers+=($!)
-unset NPT_SHARED_PUBLISH
+unset NPT_SHARED_PUBLISH NPT_SHARED_INPLACE
 # The input service gives the Mac's gamepads to Wine's Obelisk bus. A runtime without it starts the game without
 # gamepads.
 input=

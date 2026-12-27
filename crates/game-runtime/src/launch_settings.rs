@@ -19,6 +19,7 @@
 //! predates `--render-percent` ignores it.
 use crate::{
     profile::{self, Profile},
+    vr::Vr,
     wine::{Engine, Graphics, GraphicsOptions},
 };
 use obelisk_core::launch::LaunchTarget;
@@ -78,6 +79,10 @@ pub struct Settings {
     /// nothing in a handoff that predates it.
     #[serde(default)]
     pub host: HostFeatures,
+    /// This launch alone shows its game on a headset; left out of the
+    /// handoff of any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vr: Option<Vr>,
 }
 
 /// What the Linux engine's programs on the Mac's side (the window server and
@@ -278,6 +283,22 @@ pub fn enabled_host_features() -> HostFeatures {
     ENABLED.get().copied().unwrap_or_default()
 }
 
+/// Starts every game this process launches on a headset, where its engine and
+/// its graphics can (`obelisk-cli steam play --vr`), without keeping it. A
+/// later call changes nothing and returns false.
+pub fn ask_vr(vr: Vr) -> bool {
+    VR.set(vr).is_ok()
+}
+
+/// What `ask_vr` was given.
+static VR: OnceLock<Vr> = OnceLock::new();
+
+/// Whether a game that runs with `settings` can show on a headset: the
+/// headset's pictures are textures that DXMT's render server shares.
+pub fn offers_vr(settings: &Settings) -> bool {
+    settings.engine == Engine::Linux && settings.graphics == Graphics::Dxmt
+}
+
 /// Whether `ignore_saved_arguments` was called.
 static IGNORE_SAVED: OnceLock<()> = OnceLock::new();
 
@@ -471,6 +492,7 @@ impl Choices {
                 .unwrap_or(default_game_mode(profile, engine)),
             locale: None,
             host: HostFeatures::default(),
+            vr: None,
         }
     }
 
@@ -608,6 +630,7 @@ impl View {
         let mut view =
             Self::with(game, profile, choices, locale, added, IGNORE_SAVED.get().is_none());
         view.settings.host = requested_host_features(&view.settings);
+        view.settings.vr = VR.get().filter(|_| offers_vr(&view.settings)).cloned();
         view
     }
 

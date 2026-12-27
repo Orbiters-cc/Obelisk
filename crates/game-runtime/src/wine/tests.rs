@@ -1584,6 +1584,11 @@ fn a_configuration_reaches_its_game_session_whole() {
                 free_pointer: true,
                 shared_textures: true,
             },
+            vr: Some(crate::vr::Vr {
+                session: "/tmp/vr".into(),
+                layer: "/VR/vrclient_x64.dll".into(),
+                runtime: "/VR/runtime".into(),
+            }),
         },
     };
 

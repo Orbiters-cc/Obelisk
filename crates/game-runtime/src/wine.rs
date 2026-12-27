@@ -211,6 +211,9 @@ impl Config {
         if self.settings.host.shared_textures {
             header.push_str(" shared_textures=on");
         }
+        if self.settings.vr.is_some() {
+            header.push_str(" vr=on");
+        }
         // Only a development runtime has no manifest.
         let voile = crate::voile::release_of(&self.runtime);
         header.push_str(&format!(
