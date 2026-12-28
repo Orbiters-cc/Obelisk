@@ -2,6 +2,7 @@
 //! goes, without Steam, an account or a game.
 use super::{packs, session::Stops};
 use crate::{
+    arguments::Link,
     events::{Event, Sink},
     failure::{Failure, LAUNCH_FAILED},
     places::Places,
@@ -11,13 +12,13 @@ use game_runtime::{supervisor::Phase, vr::world};
 /// It is no app of Steam's.
 const APP: u32 = 0;
 
-pub async fn show(places: &Places, seconds: u32, out: &dyn Sink) -> Result<(), Failure> {
+pub async fn show(places: &Places, seconds: u32, link: Link, out: &dyn Sink) -> Result<(), Failure> {
     places.require_helpers()?;
     places.open_library()?;
     let mut stops = Stops::new()?;
-    super::look(places, &mut stops).await?;
+    super::look(places, link, &mut stops).await?;
     out.emit(Event::Preparing { app_id: APP });
-    let mut session = Some(super::begin(places, &mut stops, out).await?);
+    let mut session = Some(super::begin(places, link, &mut stops, out).await?);
     let locations = super::engine_locations(places);
     let files = packs::offers().runtime.place(places).join("world");
     let ended = async {

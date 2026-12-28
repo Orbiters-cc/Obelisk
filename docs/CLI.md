@@ -150,7 +150,7 @@ It runs the game's Transfer through the app's download queue whatever is install
 
 It needs a signed-in account and `obelisk-steam-host`, and ends with `busy` while a game runs.
 
-### `steam play <app_id> [--steam-id <id>] [--render-percent <1..100>] [--no-saved-arguments] [--free-pointer] [--shared-textures] [--vr] [-- <argument>...]`
+### `steam play <app_id> [--steam-id <id>] [--render-percent <1..100>] [--no-saved-arguments] [--free-pointer] [--shared-textures] [--vr [--vr-link <way>]] [-- <argument>...]`
 
 Starts the installed Windows build as the app's Play does and stays attached until its Game session is finished:
 
@@ -168,6 +168,8 @@ Starts the installed Windows build as the app's Play does and stays attached unt
 `--no-saved-arguments` (from 0.1.13) starts the game without the arguments kept in its launch settings (the app's Launch Settings arguments): those after `--` are then the only ones of the player's, and none of them means none. For this launch only: what is kept stays kept, and every other launch setting (engine, graphics, render percent, Game Mode, the Performance HUD) applies as ever; so do Steam's own arguments and the game profile's. It is for a program that must know exactly what it starts the game with, such as one that names a VRChat profile: a kept `--profile=1` would reach the game beside, and before, the one it names.
 
 `--free-pointer` and `--shared-textures` (from 0.1.15) ask two of the engine's programs on the Mac's side for something more, for this launch only: see [What a launch can ask of the engine](#what-a-launch-can-ask-of-the-engine). Without them a game has neither, whatever its profile or its launch settings say, and nothing keeps them. A game whose engine or graphics has none of it (a development runtime or Rosetta's Wine; for `--shared-textures` also D3DMetal) starts without it: the launch is never refused for it, and a [`host_features`](#host_features) event says what it is given. From 0.1.16 callers can ask on the first start even if [`status`](#status-1) lists the options only in `play_options_after_repair`. Alternatively, run `engine repair` while idle and read `status` again. With older programs, ask only for options in `play_options`: an unknown option refuses the whole start (`usage`). An automatic install during `steam play` does not add options the caller omitted.
+
+`--vr-link wifi` (from 0.1.18, only together with `--vr`) shows it on the paired headset in the same Wi-Fi instead of the one at the cable, which `--vr-link cable` names and is what `--vr` alone means: see [VR](#over-wi-fi). It asks for no cable, no `adb` and none of their codes, and fails with `not_paired` while no headset is.
 
 `--vr` (from 0.1.17) shows the game on the headset at the USB cable: see [VR](#vr). Before anything is started it fails with `vr_not_installed`, `vr_update_needed`, `no_headset`, `headset_offline`, `unauthorized`, `several_headsets`, `unsupported_headset`, `headset_app_missing`, `vr_busy` or, for a game whose launch settings name another engine or D3DMetal, `vr_unavailable`. [`vr`](#vr-1) events tell where the headset stands; the game starts only once it is connected, so that of the game's own events only `preparing` comes before `connected`. SIGTERM gives such a start up for as long as its game does not run: within 3 seconds nothing of it is left, no game comes, and the command fails with `cancelled`. Once the game runs the signal ends the command alone, as for every start.
 
@@ -207,17 +209,25 @@ From 0.1.9. Installs the Voile release Windows games run in again, over the one 
 
 Tells one [`vr_status`](#vr_status) event: what VR needs on this Mac and what of it is there, the headset at the USB cable, and its app. It asks nothing on a screen, reaches nothing but USB, and leaves no process running.
 
-### `vr install`
+### `vr install [--link <way>]`
 
-Downloads what is missing or not as it was installed, checks each file's size and SHA-256 (and Google's signature of `adb`), and puts it in the library's `VR` folder, whole or not at all. [`progress`](#progress) with the phase `vr`, then [`done`](#done). It can be repeated: with all of it there it only checks. It fails with `game_running` while a game is shown on the headset, `network`, `damaged_download` (what came is not the file it should be: nothing of it is used), `no_space` or `vr_failed`.
+Downloads what is missing or not as it was installed, checks each file's size and SHA-256 (and Google's signature of `adb`), and puts it in the library's `VR` folder, whole or not at all. [`progress`](#progress) with the phase `vr`, then [`done`](#done). It can be repeated: with all of it there it only checks. With `--link wifi` (from 0.1.18) it brings no Android platform tools of Google's, which only the cable needs. It fails with `game_running` while a game is shown on the headset, `network`, `damaged_download` (what came is not the file it should be: nothing of it is used), `no_space` or `vr_failed`.
 
 ### `vr headset install` and `vr headset remove`
 
 Puts the streaming app on the one headset at the cable, or takes it off, for a person who asked for it: no other command changes anything on a headset. `progress` while the app downloads, then `done`. It fails with `vr_not_installed` (Google's tools are missing), `game_running` while a game is shown on the headset, `no_headset`, `headset_offline`, `unauthorized`, `several_headsets`, `unsupported_headset`, `no_space`, `refused_by_headset`, `network`, `damaged_download` or `vr_failed`.
 
-### `vr try [--seconds <n>]`
+### `vr wifi pair`
 
-Shows a small world of Obelisk's own on the headset for that long (5 to 3600 seconds, 120 without it), started as a game is, on the same engine: no Steam account and no game take part. It tells what `steam play --vr` tells, with the `app_id` 0.
+From 0.1.18. Pairs the headset whose app shows a code, for later starts over Wi-Fi. It tells [`vr_wifi`](#vr_wifi): `waiting`; `enter_code` once a headset with a code is heard, with its name; and `paired`, then `done`. The code comes on standard input, a line each try, its six digits spaced or not; after `wrong_code` the next line is taken, and the headset shows another code after three wrong ones. A line that is no such code is a `wrong_code` too, and is told to no headset. Without a further code, once standard input ended, it fails with `cancelled`; after ten minutes with `vr_no_connection`; and with `vr_not_installed`, `vr_update_needed`, `vr_busy` or `game_running` as the other commands do. SIGTERM ends it at once. While it runs, and only then, this Mac answers headsets of its own network on UDP port 9950: at the first time macOS asks the person whether the program that runs this one may use the local network (`allow_network`).
+
+### `vr wifi forget [<id>]`
+
+From 0.1.18. Forgets the paired headset of that `id` (see [`vr_status`](#vr_status)), or all of them, then `done`. It gets in no more, and shows a code the next time it looks for this Mac to pair with. `vr_busy` or `game_running` while VR is at work.
+
+### `vr try [--seconds <n>] [--link <way>]`
+
+Shows a small world of Obelisk's own on the headset for that long (5 to 3600 seconds, 120 without it), started as a game is, on the same engine: no Steam account and no game take part. `--link wifi` is `--vr-link wifi` of `steam play`. It tells what `steam play --vr` tells, with the `app_id` 0.
 
 ### `vr remove`
 
@@ -428,6 +438,8 @@ Told at most every 250 ms while [`engine repair`](#engine-repair) downloads and 
 | `tools` | object | Google's Android platform tools: `installed` (boolean), `bytes` (number, as the pack's), `terms` (string: the address of Google's terms for them). |
 | `headset` | object | `state`: `none` (also when the tools are missing), `unauthorized` (the headset asks its wearer whether this Mac may), `offline`, `several`, `unsupported` (a device that is no Quest) or `ready`; `model` (string) and `battery` (number, percent), null when they are not known; `other_adb` (true, or absent): no headset is seen and another program's adb runs on this Mac, which may hold it. |
 | `app` | object or absent | Only with `ready`: `installed` (boolean), `version` (string, null when it is not installed) and `known` (boolean: it is the very build `vr headset install` puts there). |
+| `links` | array of strings | From 0.1.18, the ways to a headset: `cable`, `wifi`. |
+| `wifi` | object | From 0.1.18, `paired`: the headsets a start over Wi-Fi may use, each with `id` (what `vr wifi forget` takes) and `name`. Whether one is there is not looked for. |
 | `running` | boolean | A VR session runs in this library. |
 
 ### `vr`
@@ -436,11 +448,20 @@ During `steam play --vr` and `vr try`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `state` | string | `starting`; `open_the_app`: the headset did not open its app by itself, its wearer has to (Library, Unknown Sources, OXRSys); `connected`; `lost`: the cable or the app went, the game goes on; `back`; `ended`, which may come after `exited`. `ended` while the game runs: what shows it on the headset ended (`VR/home/vrhost.log` in the library); it is not started again, and the game is left as it is. |
+| `state` | string | `starting`; `open_the_app`: the headset did not open its app by itself, its wearer has to (Library, Unknown Sources, OXRSys; over Wi-Fi always, Orbiters VR); from 0.1.18 `allow_network`: over Wi-Fi, macOS holds the local network back as in [`vr_wifi`](#vr_wifi); `connected`; `lost`: the cable, the network or the app went, the game goes on; `back`; `ended`, which may come after `exited`. `ended` while the game runs: what shows it on the headset ended (`VR/home/vrhost.log` in the library); it is not started again, and the game is left as it is. |
 | `fps` | number or absent | The pictures the game draws a second. |
 | `rate` | number or absent | The pictures the headset shows a second. |
 
 `connected` comes first without the two numbers, then again with them, at most every 5 seconds.
+
+### `vr_wifi`
+
+During `vr wifi pair`, from 0.1.18.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `state` | string | `waiting` (no headset with a code was heard yet), `allow_network` (macOS holds the local network back: its question waits for an answer, or it was once refused, in System Settings > Privacy & Security > Local Network; it goes on by itself once allowed), `enter_code`, `wrong_code` or `paired`. |
+| `headset` | string or absent | How the headset names itself, with `enter_code` and `paired`. |
 
 ### `error`
 
@@ -498,6 +519,7 @@ An engine reason with a code of its own keeps it whatever the command was doing;
 | `other_session` | `steam quit --session`: the game of the app runs in another Game session than the one named. Nothing was asked to end. |
 | `settings_failed` | The setting could not be kept in the library. |
 | `vr_not_installed` | What VR needs is not on this Mac, or not as it was installed: `vr install`. |
+| `not_paired` | From 0.1.18, a start over Wi-Fi without a paired headset: `vr wifi pair`. |
 | `vr_update_needed` | What VR needs is on this Mac in another version than this program uses: `vr install`. |
 | `vr_unavailable` | The game cannot be shown on a headset: its launch settings name another engine or D3DMetal, or a development runtime is in place. |
 | `vr_busy` | A VR session runs in this library, or VR is being installed or removed. |
@@ -587,7 +609,7 @@ Tested: the release's own `fexdarwin-run` rebuilt from its sources byte for byte
 
 ## What a launch can ask of the engine
 
-From 0.1.15, two of the engine's programs on the Mac's side do something more for a launch that asks with [`steam play --free-pointer` and `--shared-textures`](#steam-play-app_id---steam-id-id---render-percent-1100---no-saved-arguments---free-pointer---shared-textures---vr----argument), each by itself, on the Linux engine alone. Nothing the game runs, loads or maps is another for it: the two options change what `wsd` and the render server, host programs, do. A launch that asks for neither gives both, argument for argument and variable for variable, what 0.1.14 gave them, and they then run their released code (below, Tested).
+From 0.1.15, two of the engine's programs on the Mac's side do something more for a launch that asks with [`steam play --free-pointer` and `--shared-textures`](#steam-play-app_id---steam-id-id---render-percent-1100---no-saved-arguments---free-pointer---shared-textures---vr---vr-link-way----argument), each by itself, on the Linux engine alone. Nothing the game runs, loads or maps is another for it: the two options change what `wsd` and the render server, host programs, do. A launch that asks for neither gives both, argument for argument and variable for variable, what 0.1.14 gave them, and they then run their released code (below, Tested).
 
 | | `--free-pointer` | `--shared-textures` (DXMT only) |
 | --- | --- | --- |
@@ -618,6 +640,18 @@ A Windows game asks SteamVR's `openvr_api.dll` for a headset. Here that library,
 **For trials**, three variables of this program's environment: `OBELISK_VR_HOST`, more words for `vrhost` over its own (`eye=1440x1584 size=0.7 metalfx=1 divide=auto hz=72 photon=40`; `size` is the share of the eye's size a game draws, `divide` 1 or 2 for 72 or 36 pictures a second instead of `auto`); `OBELISK_VR_SOURCE`, an address the packages come from instead (their SHA-256 stay the same); `OBELISK_VR_ADB`, another program in `adb`'s place.
 
 Tested without a headset and without a game of anybody's: `tools/check_cli.py` of the VR package's sources goes the whole way with a stand-in `adb`, a stand-in for the headset's app that speaks its protocol, and `vr try`'s world on the engine.
+
+### Over Wi-Fi
+
+From 0.1.18, with `--vr-link wifi`: for a headset without a cable and without developer mode, on which Orbiters' own build of the streaming app was installed another way. Only the way to the headset is another.
+
+**What is reached.** The streaming server listens on 127.0.0.1 alone here too. `vrlink`, a program of its own in the VR package, stands between it and the headset, and is the only thing a network ever reaches: one UDP port, 9950, open from the start of `vr wifi pair` to its end and from the start of a session to its end, and closed otherwise. It answers addresses of this Mac's own networks alone, and announces nothing by itself. Neither `adb` nor any of its server takes part. It ends with the process that started it, however that ends.
+
+**Who gets in.** Only a headset that was paired: its app shows six digits, and the person types them on the Mac. They go into SPAKE2+ inside TLS 1.3, so what passes on the network gives nobody a code to try at leisure: each guess takes a connection, and three wrong ones change the code. Both sides then keep a random key of 256 bits, here in the library's `VR/wifi/paired`, readable by this user alone. A session is DTLS 1.3 with that key: encrypted, authenticated both ways, with no use to who learns the key later. Who has none gets nothing of a session, not a picture and not an answer but that this Mac is there. A session has one headset; another paired one is told that the Mac is in use. The cryptography is BoringSSL's.
+
+**The app** is opened by the person: `open_the_app` comes at once. A headset that is lost comes back by itself: `lost`, then `back`. The picture has 80 Mbit/s at most, less where the network does not carry it.
+
+**For trials**, `OBELISK_VR_LINK=loopback` keeps `vrlink` on 127.0.0.1: nothing of a network, and no question of macOS. `tools/check_wifi.py` of the VR package's sources goes the whole way so, with a stand-in for the headset's app that uses its own code for the link.
 
 ## Questions answered in the player's place
 

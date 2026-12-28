@@ -3,7 +3,7 @@
 //! Google's platform-tools; and the app the headset gets. What each must be,
 //! to the byte, is built into this program (`vr/offers.json`), so nothing a
 //! server says is taken on trust.
-use crate::{failure::{DAMAGED_DOWNLOAD, Failure, NETWORK}, places::Places};
+use crate::{arguments::Link, failure::{DAMAGED_DOWNLOAD, Failure, NETWORK}, places::Places};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -68,9 +68,12 @@ pub fn offers() -> &'static Offers {
 }
 
 impl Offers {
-    /// What `vr install` puts on this Mac.
-    pub fn packs(&self) -> [&Offer; 3] {
-        [&self.runtime, &self.openvr, &self.tools]
+    /// What `vr install` puts on this Mac: the tools only reach through the cable.
+    fn packs(&self, link: Link) -> Vec<&Offer> {
+        match link {
+            Link::Cable => vec![&self.runtime, &self.openvr, &self.tools],
+            Link::Wifi => vec![&self.runtime, &self.openvr],
+        }
     }
 }
 
@@ -225,19 +228,19 @@ impl Offer {
 const UNFINISHED: &str = ".new-";
 
 /// What `vr install` would download now: what is not there, or not whole.
-pub fn lacking(places: &Places) -> Vec<&'static Offer> {
-    offers().packs().into_iter().filter(|offer| offer.whole(places).is_err()).collect()
+pub fn lacking(places: &Places, link: Link) -> Vec<&'static Offer> {
+    offers().packs(link).into_iter().filter(|offer| offer.whole(places).is_err()).collect()
 }
 
 /// Installs what lacks, or has changed, telling the bytes that have come of
 /// all. The caller holds the library's VR alone.
-pub async fn install(places: &Places, mut told: impl FnMut(u64, u64)) -> Result<(), Failure> {
+pub async fn install(places: &Places, link: Link, mut told: impl FnMut(u64, u64)) -> Result<(), Failure> {
     for entry in fs::read_dir(places.vr())?.flatten() {
         if entry.file_name().to_string_lossy().starts_with(UNFINISHED) {
             fs::remove_dir_all(entry.path())?;
         }
     }
-    let lacking = lacking(places);
+    let lacking = lacking(places, link);
     let total = lacking.iter().map(|offer| offer.size).sum();
     let mut before = 0;
     told(0, total);

@@ -1,17 +1,18 @@
 //! One session on the headset, from before the game starts to after it ended,
 //! in a process of its own: `obelisk-cli vr serve`, which the command that
 //! starts the game starts first. It owns all of it (`vrhost`, which runs the
-//! streaming server on 127.0.0.1, the way through the cable, the app on the
-//! headset, the session's folder), follows the game's launcher and not the
-//! command, and ends everything with the game, also when the command is
-//! killed.
+//! streaming server on 127.0.0.1, the way through the cable or over Wi-Fi, the
+//! app on the headset, the session's folder), follows the game's launcher and
+//! not the command, and ends everything with the game, also when the command
+//! is killed.
 //!
 //! It tells its events on its standard output, as the command passes them on.
 //! The command says `started` on its standard input once the game has a
 //! supervisor of its own, and `end` when no game is to be waited for; its end
 //! counts as an `end` too, unless the game was started and only has to appear.
-use super::{adb::Adb, adb::State, lock_file, packs};
+use super::{adb::Adb, adb::State, lock_file, packs, wifi::{self, Told}};
 use crate::{
+    arguments::Link,
     events::{Event, Sink, VrState},
     failure::{Failure, VR_FAILED, VR_NO_CONNECTION},
     places::Places,
@@ -37,21 +38,31 @@ use tokio::{
 const HOST: [&str; 9] = ["live=1", "sink=oxr", "eye=1440x1584", "size=0.7", "metalfx=1", "divide=auto", "hz=72", "ahead=1", "photon=40"];
 /// For trials: more of `vrhost`'s arguments, over these.
 const TRIAL: &str = "OBELISK_VR_HOST";
-/// The streaming server's settings: what is not said here is its default.
-/// 120 Mbit/s goes through every USB cable; it listens for the cable alone.
+/// 120 Mbit/s goes through every USB cable; the server listens for it alone.
+const CABLE: &str = "\
+bitrate_mbps = 120
+abr_mode = \"off\"
+transport = \"usb_adb\"
+";
+/// Wi-Fi carries less, and not always the same.
+const WIFI: &str = "\
+bitrate_mbps = 80
+abr_mode = \"bitrate\"
+transport = \"wifi\"
+";
+/// The streaming server's settings with one of these: what is not said is its
+/// default.
 const SETTINGS: &str = "\
 [streaming]
 render_device = \"custom\"
 custom_render_width = 1440
 custom_render_height = 1584
 resolution_scale = 1.0
-bitrate_mbps = 120
 encoder_preset = \"speed\"
-abr_mode = \"off\"
 refresh_rate_hz = 72
-transport = \"usb_adb\"
 wifi_peer_to_peer = false
-
+";
+const LOGGING: &str = "
 [logging]
 file_logging = true
 ";
@@ -78,7 +89,7 @@ enum News {
 }
 
 /// The session's process.
-pub async fn serve(places: &Places, folder: &Path, out: &dyn Sink) -> Result<(), Failure> {
+pub async fn serve(places: &Places, folder: &Path, link: Link, out: &dyn Sink) -> Result<(), Failure> {
     let mut ends = signal(SignalKind::terminate())?;
     let mut hangs = signal(SignalKind::hangup())?;
     let alone = lock_file(places, super::RUNNING)?;
@@ -86,14 +97,20 @@ pub async fn serve(places: &Places, folder: &Path, out: &dyn Sink) -> Result<(),
     if changes.try_lock_shared().is_err() || alone.try_lock().is_err() {
         return Err(super::busy());
     }
-    let adb = Adb::open(places).await?.ok_or_else(super::not_installed)?;
+    let adb = match link {
+        Link::Cable => Some(Adb::open(places).await?.ok_or_else(super::not_installed)?),
+        Link::Wifi => None,
+    };
+    let reach = adb.as_ref();
     let told = tokio::select! {
-        told = session(places, folder, &adb, out) => told,
-        _ = ends.recv() => { put_away(&adb).await; Ok(()) }
-        _ = hangs.recv() => { put_away(&adb).await; Ok(()) }
+        told = session(places, folder, reach, out) => told,
+        _ = ends.recv() => { put_away(reach).await; Ok(()) }
+        _ = hangs.recv() => { put_away(reach).await; Ok(()) }
     };
     // Whatever ended it: nothing of it stays.
-    adb.close().await;
+    if let Some(adb) = adb {
+        adb.close().await;
+    }
     let _ = fs::remove_dir_all(folder);
     drop((alone, changes));
     out.emit(Event::Vr { state: VrState::Ended, fps: None, rate: None });
@@ -102,7 +119,8 @@ pub async fn serve(places: &Places, folder: &Path, out: &dyn Sink) -> Result<(),
 
 /// Closes the app on the headset and takes back the way through the cable.
 /// Who gave a start up waits for it, so not for long.
-async fn put_away(adb: &Adb) {
+async fn put_away(adb: Option<&Adb>) {
+    let Some(adb) = adb else { return };
     let _ = tokio::time::timeout(Duration::from_millis(1800), async {
         let headset = adb.headset_now().await;
         if headset.state == State::Ready {
@@ -112,7 +130,8 @@ async fn put_away(adb: &Adb) {
     .await;
 }
 
-async fn session(places: &Places, folder: &Path, adb: &Adb, out: &dyn Sink) -> Result<(), Failure> {
+/// The headset is reached through `adb`, or over Wi-Fi without it.
+async fn session(places: &Places, folder: &Path, adb: Option<&Adb>, out: &dyn Sink) -> Result<(), Failure> {
     let tell = |state, figures: Option<(u32, u32)>| {
         let (fps, rate) = figures.unzip();
         out.emit(Event::Vr { state, fps, rate });
@@ -120,17 +139,18 @@ async fn session(places: &Places, folder: &Path, adb: &Adb, out: &dyn Sink) -> R
     tell(VrState::Starting, None);
     let (send, mut news) = mpsc::unbounded_channel();
     let home = places.vr().join("home");
-    let mut host = host(places, &home, folder, &send)?;
+    let mut host = host(places, &home, folder, if adb.is_some() { CABLE } else { WIFI }, &send)?;
     listen(&send);
     tokio::spawn(follow_server(home.join(SERVER).join("oxrsys-runtime.log"), send.clone()));
     // Looked at while the app is not there; adb's slowness holds up nothing else.
     let (wanted, wants) = watch::channel(true);
-    let mut cable = Box::pin(keep_cable(adb, wants, send));
+    let mut cable = adb.map(|adb| Box::pin(keep_cable(adb, wants, send)));
+    let mut air = if adb.is_none() { Some(wifi::Link::serve(places)?) } else { None };
     // The wearer touches neither keyboard nor mouse: the Mac stays awake.
     let _awake = Command::new("/usr/bin/caffeinate").args(["-di", "-w", &std::process::id().to_string()]).kill_on_drop(true).spawn();
 
     let began = Instant::now();
-    let (mut asked, mut ready, mut client, mut connected) = (false, false, false, false);
+    let (mut asked, mut held, mut ready, mut client, mut connected) = (false, false, false, false, false);
     let (mut started, mut left): (bool, Option<Instant>) = (false, None);
     let (mut figures, mut told_at) = ((0, 0), began);
     let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -171,7 +191,20 @@ async fn session(places: &Places, folder: &Path, adb: &Adb, out: &dyn Sink) -> R
                 Some(News::CommandGone) if started => left = Some(Instant::now()),
                 Some(News::CommandGone) => break Ok(()),
             },
-            () = &mut cable => {}
+            () = async { cable.as_mut().expect("there").await }, if cable.is_some() => {}
+            told = async { air.as_mut().expect("there").next().await }, if air.is_some() => match told {
+                // Nobody opens the app from here.
+                Told::Ready => {
+                    asked = true;
+                    tell(VrState::OpenTheApp, None);
+                }
+                Told::Denied if !connected && !held => {
+                    held = true;
+                    tell(VrState::AllowNetwork, None);
+                }
+                Told::Failed(why) => break Err(wifi::failed(&why)),
+                _ => {}
+            },
             _ = tick.tick() => {
                 match launcher(folder) {
                     Some(true) => left = None,
@@ -194,6 +227,10 @@ async fn session(places: &Places, folder: &Path, adb: &Adb, out: &dyn Sink) -> R
         }
     };
     drop(cable); // (what it still does with adb ends here)
+    // The headset hears of the end first, while its way is there.
+    if let Some(air) = air {
+        air.end().await;
+    }
     tokio::join!(end(&mut host), put_away(adb));
     ended
 }
@@ -236,12 +273,12 @@ fn figures_of(line: &str) -> Option<(u32, u32)> {
 /// Starts `vrhost`, which starts the streaming server in itself: with a home
 /// of its own, so that nothing of it is read or registered elsewhere. It ends
 /// by itself once this process is gone.
-fn host(places: &Places, home: &Path, folder: &Path, send: &mpsc::UnboundedSender<News>) -> Result<Child, Failure> {
+fn host(places: &Places, home: &Path, folder: &Path, way: &str, send: &mpsc::UnboundedSender<News>) -> Result<Child, Failure> {
     let runtime = packs::offers().runtime.whole(places).map_err(super::changed)?;
     let settings = home.join(SERVER);
     let _ = fs::remove_dir_all(home);
     fs::create_dir_all(&settings)?;
-    fs::write(settings.join("oxrsys-runtime.toml"), SETTINGS)?;
+    fs::write(settings.join("oxrsys-runtime.toml"), [SETTINGS, way, LOGGING].concat())?;
     let mut log = fs::File::create(home.join("vrhost.log"))?;
     let trial = std::env::var(TRIAL).unwrap_or_default();
     let mut host = Command::new(runtime.join("bin/vrhost"))
@@ -373,7 +410,7 @@ pub struct Session {
 impl Session {
     /// Starts it and waits until the headset is connected, telling `out` what
     /// its wearer has to do. Whatever ends this process meanwhile ends it.
-    pub async fn connect(places: &Places, stops: &mut Stops, out: &dyn Sink) -> Result<Self, Failure> {
+    pub async fn connect(places: &Places, link: Link, stops: &mut Stops, out: &dyn Sink) -> Result<Self, Failure> {
         // Short: a socket's path has 104 bytes.
         let folder = tempfile::Builder::new().prefix("obelisk-vr-").tempdir()?.keep();
         let mut process = Command::new(std::env::current_exe()?)
@@ -381,6 +418,7 @@ impl Session {
             .arg(&places.library)
             .args(["vr", "serve"])
             .arg(&folder)
+            .args(["--link", link.word()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .process_group(0)

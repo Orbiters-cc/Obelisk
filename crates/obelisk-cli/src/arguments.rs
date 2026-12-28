@@ -20,7 +20,7 @@ Commands:
   steam install <app_id> [--language <locale>]
                                       Install or update the Windows build of a game
   steam play <app_id> [--steam-id <id>] [--render-percent <1..100>] [--no-saved-arguments]
-             [--free-pointer] [--shared-textures] [--vr] [-- <args>...]
+             [--free-pointer] [--shared-textures] [--vr [--vr-link wifi]] [-- <args>...]
                                       Start an installed game and follow it until it ends;
                                       --steam-id starts it for that Steam account or not at all,
                                       --render-percent draws it at that share of the display's
@@ -30,15 +30,20 @@ Commands:
                                       --free-pointer holds the Mac's pointer only while the game
                                       does, --shared-textures lets local programs read the textures
                                       the game shares, both for this launch only (Linux engine),
-                                      --vr shows it on the headset at the USB cable
+                                      --vr shows it on the headset at the USB cable, or with
+                                      --vr-link wifi on the paired one in the same Wi-Fi
   steam running                       List the live Game sessions
   steam quit <app_id> [--session <id>] [--force] [--wait <seconds>]
                                       Ask a running game to end
   engine repair                       Reinstall the supported Voile release and engine patch
   vr status                           What VR needs, what is there, and the headset at the USB cable
-  vr install                          Download and check what VR needs on this Mac
+  vr install [--link wifi]            Download and check what VR needs on this Mac;
+                                      over Wi-Fi it needs none of Google's tools
   vr headset install|remove           Put the streaming app on the headset, or take it off
-  vr try [--seconds <n>]              Show a small test world on the headset, without Steam or a game
+  vr wifi pair                        Pair the headset that shows a code, read from standard input
+  vr wifi forget [<id>]               Forget that paired headset, or all of them
+  vr try [--seconds <n>] [--link wifi]
+                                      Show a small test world on the headset, without Steam or a game
   vr remove                           Take everything of VR off this Mac again
   settings prereleases on|off         Save the preference; the engine release stays pinned
 
@@ -60,6 +65,7 @@ pub const PLAY_OPTIONS: &[&str] = &[
     "--free-pointer",
     "--shared-textures",
     "--vr",
+    "--vr-link",
 ];
 
 pub fn play_options(patched: bool) -> &'static [&'static str] {
@@ -99,8 +105,8 @@ pub enum Command {
         saved_arguments: bool,
         /// What the engine's host programs do for this launch alone.
         host: HostFeatures,
-        /// It shows on the headset.
-        vr: bool,
+        /// It shows on the headset, reached this way.
+        vr: Option<Link>,
     },
     Running,
     Quit {
@@ -116,17 +122,49 @@ pub enum Command {
     Vr(Vr),
 }
 
+/// The way to the headset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Link {
+    /// USB, and Google's `adb`.
+    #[default]
+    Cable,
+    /// The Wi-Fi both are in, for a headset that was paired.
+    Wifi,
+}
+
+impl Link {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Cable => "cable",
+            Self::Wifi => "wifi",
+        }
+    }
+
+    fn named(name: &str) -> Result<Self, Failure> {
+        match name {
+            "cable" => Ok(Self::Cable),
+            "wifi" => Ok(Self::Wifi),
+            _ => Err(usage(format!("The way to the headset is cable or wifi, not {name}."))),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Vr {
     Status,
-    Install,
+    Install(Link),
     HeadsetInstall,
     HeadsetRemove,
     Remove,
     /// The test world, for so many seconds.
-    Try { seconds: u32 },
+    Try { seconds: u32, link: Link },
+    /// Pairs a headset, whose code comes on standard input.
+    Pair,
+    /// Forgets the paired headset of this id, or all.
+    Forget(Option<String>),
     /// The process of one VR session, which this program starts itself.
-    Serve(PathBuf),
+    Serve { folder: PathBuf, link: Link },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,7 +334,7 @@ fn steam(words: &mut Words) -> Result<Command, Failure> {
         "play" => {
             let app_id = app_id(words.next(), "steam play")?;
             let (mut steam_id, mut render_percent, mut saved_arguments) = (None, None, true);
-            let (mut host, mut vr) = (HostFeatures::default(), false);
+            let (mut host, mut vr, mut link) = (HostFeatures::default(), false, None);
             loop {
                 match words.words.as_slice().first().map(String::as_str) {
                     Some("--steam-id") => {
@@ -331,9 +369,17 @@ fn steam(words: &mut Words) -> Result<Command, Failure> {
                         words.next();
                         vr = true;
                     }
+                    Some("--vr-link") => {
+                        words.next();
+                        link = Some(Link::named(&words.value("--vr-link")?)?);
+                    }
                     _ => break,
                 }
             }
+            if link.is_some() && !vr {
+                return Err(usage("--vr-link goes with --vr."));
+            }
+            let vr = vr.then(|| link.unwrap_or_default());
             Command::Play { app_id, steam_id, arguments: Vec::new(), render_percent, saved_arguments, host, vr }
         }
         "quit" => {
@@ -408,13 +454,18 @@ fn login(words: &mut Words) -> Result<Login, Failure> {
 }
 
 fn vr(words: &mut Words) -> Result<Vr, Failure> {
-    let refused = || usage("vr takes status, install, headset install, headset remove, try or remove.");
+    let refused = || usage("vr takes status, install, headset install, headset remove, wifi pair, wifi forget, try or remove.");
     Ok(match words.next().ok_or_else(refused)?.as_str() {
         "status" => Vr::Status,
-        "install" => Vr::Install,
+        "install" => Vr::Install(link(words)?),
         "headset" => match words.next().as_deref() {
             Some("install") => Vr::HeadsetInstall,
             Some("remove") => Vr::HeadsetRemove,
+            _ => return Err(refused()),
+        },
+        "wifi" => match words.next().as_deref() {
+            Some("pair") => Vr::Pair,
+            Some("forget") => Vr::Forget(words.next()),
             _ => return Err(refused()),
         },
         "remove" => Vr::Remove,
@@ -425,11 +476,20 @@ fn vr(words: &mut Words) -> Result<Vr, Failure> {
                 let value = words.value("--seconds")?;
                 seconds = value.parse().ok().filter(|seconds| (5..=3600).contains(seconds)).ok_or_else(|| usage(format!("--seconds takes 5 to 3600, not {value}.")))?;
             }
-            Vr::Try { seconds }
+            Vr::Try { seconds, link: link(words)? }
         }
-        "serve" => Vr::Serve(words.value("vr serve")?.into()),
+        "serve" => Vr::Serve { folder: words.value("vr serve")?.into(), link: link(words)? },
         _ => return Err(refused()),
     })
+}
+
+/// `--link <way>`, when it comes next.
+fn link(words: &mut Words) -> Result<Link, Failure> {
+    if words.words.as_slice().first().map(String::as_str) != Some("--link") {
+        return Ok(Link::default());
+    }
+    words.next();
+    Link::named(&words.value("--link")?)
 }
 
 fn settings(words: &mut Words) -> Result<Command, Failure> {
@@ -549,7 +609,7 @@ mod tests {
                 render_percent: None,
                 saved_arguments: true,
                 host: HostFeatures::default(),
-                vr: false,
+                vr: None,
             }
         );
         assert_eq!(
@@ -577,7 +637,7 @@ mod tests {
                 render_percent: None,
                 saved_arguments: true,
                 host: HostFeatures::default(),
-                vr: false,
+                vr: None,
             }
         );
         assert_eq!(
@@ -589,7 +649,7 @@ mod tests {
                 render_percent: None,
                 saved_arguments: true,
                 host: HostFeatures::default(),
-                vr: false,
+                vr: None,
             }
         );
     }
@@ -605,7 +665,7 @@ mod tests {
                 render_percent: Some(58),
                 saved_arguments: true,
                 host: HostFeatures::default(),
-                vr: false,
+                vr: None,
             }
         );
         // After the two dashes it is the game's.
@@ -618,7 +678,7 @@ mod tests {
                 render_percent: None,
                 saved_arguments: true,
                 host: HostFeatures::default(),
-                vr: false,
+                vr: None,
             }
         );
     }
@@ -641,7 +701,7 @@ mod tests {
                     render_percent: None,
                     saved_arguments: true,
                     host: HostFeatures { free_pointer, shared_textures },
-                    vr: false,
+                    vr: None,
                 }
             );
         }
@@ -662,6 +722,7 @@ mod tests {
             let value: &[&str] = match *option {
                 "--steam-id" => &["76561197960265729"],
                 "--render-percent" => &["58"],
+                "--vr-link" => &["wifi", "--vr"],
                 _ => &[],
             };
             let line = [&["steam", "play", "438100", option], value].concat();
@@ -686,7 +747,7 @@ mod tests {
                     render_percent: Some(58),
                     saved_arguments: false,
                     host: HostFeatures::default(),
-                vr: false,
+                vr: None,
                 }
             );
         }
@@ -700,21 +761,30 @@ mod tests {
                 render_percent: None,
                 saved_arguments: true,
                 host: HostFeatures::default(),
-                vr: false,
+                vr: None,
             }
         );
     }
 
     #[test]
     fn vr_is_asked_for_by_its_option_alone_and_undone_word_by_word() {
-        let asks = |line: &[&str]| matches!(command_of(line), Command::Play { vr: true, .. });
+        let asks = |line: &[&str]| matches!(command_of(line), Command::Play { vr: Some(Link::Cable), .. });
         assert!(asks(&["steam", "play", "438100", "--vr"]));
         assert!(asks(&["steam", "play", "438100", "--render-percent", "50", "--vr", "--free-pointer", "--", "-x"]));
         assert!(!asks(&["steam", "play", "438100", "--", "--vr"]));
         assert_eq!(command_of(&["vr", "status"]), Command::Vr(Vr::Status));
         assert_eq!(command_of(&["vr", "headset", "remove"]), Command::Vr(Vr::HeadsetRemove));
         assert_eq!(command_of(&["vr", "remove"]), Command::Vr(Vr::Remove));
-        for line in [&["vr"][..], &["vr", "headset"], &["vr", "headset", "status"], &["vr", "remove", "headset"], &["vr", "serve"]] {
+        for line in [&["steam", "play", "438100", "--vr", "--vr-link", "wifi"][..], &["steam", "play", "438100", "--vr-link", "wifi", "--vr", "--", "-x"]] {
+            assert!(matches!(command_of(line), Command::Play { vr: Some(Link::Wifi), .. }), "{line:?}");
+        }
+        assert_eq!(command_of(&["vr", "try", "--seconds", "5", "--link", "wifi"]), Command::Vr(Vr::Try { seconds: 5, link: Link::Wifi }));
+        assert_eq!(command_of(&["vr", "install"]), Command::Vr(Vr::Install(Link::Cable)));
+        assert_eq!(command_of(&["vr", "wifi", "forget"]), Command::Vr(Vr::Forget(None)));
+        for line in [
+            &["vr"][..], &["vr", "headset"], &["vr", "headset", "status"], &["vr", "remove", "headset"], &["vr", "serve"], &["vr", "wifi"], &["vr", "install", "--link", "air"],
+            &["steam", "play", "438100", "--vr-link", "wifi"], &["steam", "play", "438100", "--vr", "--vr-link"],
+        ] {
             assert_eq!(read(line).unwrap_err().code, USAGE, "{line:?}");
         }
     }
@@ -734,7 +804,7 @@ mod tests {
                     render_percent: Some(58),
                     saved_arguments: true,
                     host: HostFeatures::default(),
-                vr: false,
+                vr: None,
                 }
             );
         }

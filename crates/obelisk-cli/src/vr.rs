@@ -1,17 +1,19 @@
-//! VR: a Windows game's picture on the headset at the USB cable. This program
+//! VR: a Windows game's picture on the headset at the USB cable, or on a
+//! paired one in the same Wi-Fi. This program
 //! owns all of it, for whoever runs it: the downloads, what goes into the
 //! game's prefix, the cable, the app on the headset, and the session
 //! (docs/CLI.md, "VR").
 pub mod adb;
 mod packs;
 pub mod session;
+mod wifi;
 mod world;
 
 use crate::{
-    arguments::Vr,
-    events::{Event, Sink, Throttle, VrPack, VrTools},
+    arguments::{Link, Vr},
+    events::{Event, Sink, Throttle, VrPack, VrTools, VrWifi},
     failure::{
-        CANCELLED, Failure, GAME_RUNNING, HEADSET_APP_MISSING, HEADSET_OFFLINE, NO_HEADSET, NO_SPACE, REFUSED_BY_HEADSET, SEVERAL_HEADSETS, UNAUTHORIZED,
+        CANCELLED, Failure, GAME_RUNNING, HEADSET_APP_MISSING, HEADSET_OFFLINE, NO_HEADSET, NOT_PAIRED, NO_SPACE, REFUSED_BY_HEADSET, SEVERAL_HEADSETS, UNAUTHORIZED,
         UNSUPPORTED_HEADSET, VR_BUSY, VR_FAILED, VR_NOT_INSTALLED, VR_NO_CONNECTION, VR_UNAVAILABLE, VR_UPDATE_NEEDED,
     },
     places::Places,
@@ -51,7 +53,7 @@ fn engine_locations(places: &Places) -> Locations {
 
 /// A code the session's process told, as this one's own.
 fn code(told: &str) -> &'static str {
-    [VR_NOT_INSTALLED, VR_BUSY, VR_NO_CONNECTION].into_iter().find(|code| *code == told).unwrap_or(VR_FAILED)
+    [VR_NOT_INSTALLED, VR_BUSY, VR_NO_CONNECTION, NOT_PAIRED].into_iter().find(|code| *code == told).unwrap_or(VR_FAILED)
 }
 
 fn not_installed() -> Failure {
@@ -95,10 +97,10 @@ fn alone(places: &Places) -> Result<fs::File, Failure> {
 pub async fn run(command: Vr, places: &Places, out: &dyn Sink) -> Result<(), Failure> {
     match command {
         Vr::Status => status(places).await.map(|event| out.emit(event)),
-        Vr::Install => {
+        Vr::Install(link) => {
             places.open_library()?;
             let _alone = alone(places)?;
-            packs::install(places, progress(out)).await?;
+            packs::install(places, link, progress(out)).await?;
             out.emit(Event::VrDone);
             Ok(())
         }
@@ -147,8 +149,14 @@ pub async fn run(command: Vr, places: &Places, out: &dyn Sink) -> Result<(), Fai
             out.emit(Event::VrDone);
             Ok(())
         }
-        Vr::Try { seconds } => world::show(places, seconds, out).await,
-        Vr::Serve(folder) => session::serve(places, &folder, out).await,
+        Vr::Pair => wifi::pair(places, out).await,
+        Vr::Forget(id) => {
+            wifi::forget(places, id.as_deref())?;
+            out.emit(Event::VrDone);
+            Ok(())
+        }
+        Vr::Try { seconds, link } => world::show(places, seconds, link, out).await,
+        Vr::Serve { folder, link } => session::serve(places, &folder, link, out).await,
     }
 }
 
@@ -164,7 +172,7 @@ fn progress(out: &dyn Sink) -> impl FnMut(u64, u64) + '_ {
 /// `vr status`: quick, and with nothing left running or written.
 async fn status(places: &Places) -> Result<Event, Failure> {
     let offers = packs::offers();
-    let lacking = packs::lacking(places);
+    let lacking = packs::lacking(places, Link::Cable);
     let lacks = |name: &str| lacking.iter().any(|offer| offer.name == name);
     let (runtime, openvr) = (&offers.runtime, &offers.openvr);
     let earlier = runtime.earlier(places).or_else(|| openvr.earlier(places));
@@ -194,7 +202,8 @@ async fn status(places: &Places) -> Result<Event, Failure> {
         }
         adb.close().await;
     }
-    Ok(Event::VrStatus { pack, tools, headset, app, running: running(places) })
+    let wifi = VrWifi { paired: wifi::paired(places) };
+    Ok(Event::VrStatus { pack, tools, headset, app, links: [Link::Cable, Link::Wifi], wifi, running: running(places) })
 }
 
 /// Why no game can be shown on what is at the cable.
@@ -247,11 +256,12 @@ fn refused(said: &str) -> Failure {
 
 /// Looks whether a start in VR can be, before anything is started: what it
 /// needs is there and whole, no other session runs, and the headset is there
-/// with its app.
-pub async fn look(places: &Places, stops: &mut Stops) -> Result<(), Failure> {
+/// with its app; over Wi-Fi, that one was paired: whether it is there shows
+/// once the session asks.
+pub async fn look(places: &Places, link: Link, stops: &mut Stops) -> Result<(), Failure> {
     stops.hold(true);
     let looked = tokio::select! {
-        looked = ready(places) => looked,
+        looked = ready(places, link) => looked,
         () = stops.asked() => {
             if let Ok(Some(adb)) = Adb::open(places).await {
                 adb.close().await;
@@ -265,7 +275,8 @@ pub async fn look(places: &Places, stops: &mut Stops) -> Result<(), Failure> {
     looked
 }
 
-async fn ready(places: &Places) -> Result<(), Failure> {
+/// Refuses when what was installed is not there as it was offered.
+fn needed(places: &Places) -> Result<(), Failure> {
     let offers = packs::offers();
     for offer in [&offers.runtime, &offers.openvr] {
         if let Err(why) = offer.whole(places) {
@@ -276,8 +287,19 @@ async fn ready(places: &Places) -> Result<(), Failure> {
             });
         }
     }
+    Ok(())
+}
+
+async fn ready(places: &Places, link: Link) -> Result<(), Failure> {
+    needed(places)?;
     if running(places) {
         return Err(busy());
+    }
+    if link == Link::Wifi {
+        return match wifi::paired(places).is_empty() {
+            true => Err(Failure::new(NOT_PAIRED, "No headset is paired with this Mac: run vr wifi pair.")),
+            false => Ok(()),
+        };
     }
     let (adb, headset) = with_headset(places).await?;
     let app = adb.app(&headset).await;
@@ -304,11 +326,11 @@ pub fn offered(library: &Path, game: Game<'_>, install: &Path) -> Result<(), Fai
 
 /// Starts the session, waits for the headset, and has the one game this
 /// process launches next shown there.
-pub async fn begin(places: &Places, stops: &mut Stops, out: &dyn Sink) -> Result<Session, Failure> {
+pub async fn begin(places: &Places, link: Link, stops: &mut Stops, out: &dyn Sink) -> Result<Session, Failure> {
     stops.hold(true);
     let offers = packs::offers();
     let (runtime, openvr) = (offers.runtime.place(places), offers.openvr.place(places));
-    let session = Session::connect(places, stops, out).await?;
+    let session = Session::connect(places, link, stops, out).await?;
     launch_settings::ask_vr(game_runtime::vr::Vr {
         session: session.folder().to_owned(),
         layer: openvr.join("bin/vrclient_x64.dll"),

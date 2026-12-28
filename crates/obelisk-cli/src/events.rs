@@ -2,7 +2,7 @@
 //! output, one object per line, each with its `event`. Nothing else is ever
 //! written there. docs/CLI.md lists every event and its fields.
 use crate::failure::{EngineFiles, Failure};
-use crate::vr::adb::{App, Headset};
+use crate::{arguments::Link, vr::adb::{App, Headset}};
 use serde::Serialize;
 use std::{
     io::Write,
@@ -37,6 +37,7 @@ pub const NAMES: &[&str] = &[
     "settings",
     "vr_status",
     "vr",
+    "vr_wifi",
     "error",
 ];
 
@@ -111,11 +112,41 @@ pub struct VrTools {
     pub terms: &'static str,
 }
 
+/// The headsets that were paired, for a start over Wi-Fi.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct VrWifi {
+    pub paired: Vec<Paired>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Paired {
+    /// What `vr wifi forget` takes.
+    pub id: String,
+    pub name: String,
+}
+
+/// Where a pairing stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairState {
+    /// No headset with a code was heard yet.
+    Waiting,
+    /// macOS holds the local network back: its question waits for an answer.
+    AllowNetwork,
+    /// A headset shows a code, which standard input takes.
+    EnterCode,
+    /// It was another code: the next line is taken.
+    WrongCode,
+    Paired,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VrState {
     Starting,
     OpenTheApp,
+    /// macOS holds the local network back: its question waits for an answer.
+    AllowNetwork,
     Connected,
     Lost,
     Back,
@@ -264,6 +295,9 @@ pub enum Event {
         headset: Headset,
         #[serde(skip_serializing_if = "Option::is_none")]
         app: Option<App>,
+        /// The ways to the headset this program knows.
+        links: [Link; 2],
+        wifi: VrWifi,
         /// A VR session runs in this library.
         running: bool,
     },
@@ -275,6 +309,13 @@ pub enum Event {
         fps: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         rate: Option<u32>,
+    },
+    /// Where `vr wifi pair` stands.
+    VrWifi {
+        state: PairState,
+        /// How the headset names itself.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        headset: Option<String>,
     },
     /// The progress of `vr install` and `vr headset install`, which are no
     /// game's.
@@ -518,6 +559,7 @@ mod tests {
             }
             .line(),
             Event::Vr { state: VrState::OpenTheApp, fps: None, rate: None }.line(),
+            Event::VrWifi { state: PairState::EnterCode, headset: Some("Quest".into()) }.line(),
             Event::VrDone.line(),
             Event::VrProgress { phase: "vr", done: 1, total: 2 }.line(),
         ];
