@@ -537,6 +537,19 @@ fn what_a_launcher_adds_starts_the_game_after_the_player_s_arguments_and_is_neve
 }
 
 #[test]
+fn a_launch_on_a_headset_leaves_out_the_publisher_s_no_vr() {
+    let profile = profile::of(MINDSEYE, nowhere());
+    let added = ["--profile=2".to_owned()];
+    let mut settings = View::with(MINDSEYE, &profile, Choices::default(), None, &added, false).settings;
+    let (install, target) = (Path::new("/library/Games/game"), publisher("/library/Games/game/game.exe", &["--no-vr", "-steam"]));
+    assert_eq!(settings.started(install, &target).arguments[..2], ["--no-vr", "-steam"], "a flat start keeps it");
+    settings.vr = Some(crate::vr::Vr { session: "/s".into(), layer: "/l".into(), runtime: "/r".into() });
+    let started = settings.started(install, &target).arguments;
+    assert!(!started.iter().any(|argument| argument == "--no-vr"), "{started:?}");
+    assert_eq!((started.first(), started.last()), (Some(&"-steam".to_owned()), Some(&"--profile=2".to_owned())));
+}
+
+#[test]
 fn a_launch_without_the_saved_arguments_has_the_launcher_s_only_and_every_other_choice() {
     let choices = Choices {
         arguments: Some("--profile=1 -kept".into()),

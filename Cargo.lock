@@ -1325,7 +1325,7 @@ dependencies = [
 
 [[package]]
 name = "obelisk-cli"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "game-runtime",
  "obelisk-bridge",

@@ -127,7 +127,7 @@ impl Settings {
     /// the profile names instead, or the installation's Easy Anti-Cheat
     /// bootstrapper when the engine cannot run `target`, with the same
     /// arguments, in that program's folder; then the profile's arguments,
-    /// then the player's.
+    /// then the player's. On a headset, without the publisher's word against it.
     pub(crate) fn started(&self, install: &Path, target: &LaunchTarget) -> LaunchTarget {
         let instead = self.executable.as_ref().or_else(|| {
             self.bootstrapper
@@ -154,6 +154,12 @@ impl Settings {
             .arguments
             .extend(self.profile_arguments.iter().cloned());
         started.arguments.extend(self.arguments.iter().cloned());
+        if self.vr.is_some() {
+            // The launch option Steam calls the default is the one for a
+            // screen, and VRChat's says so to the game: on a headset it
+            // would start flat.
+            started.arguments.retain(|argument| argument != "--no-vr");
+        }
         started
     }
 }
