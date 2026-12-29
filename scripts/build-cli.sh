@@ -58,6 +58,10 @@ cp "$ARM_BUILD/obelisk-steam-host" "$HOST"
 cp "$INTEL_BUILD/obelisk-steam-sdk" "$SDK"
 /usr/bin/lipo -create "$ARM_BUILD/libobelisk_steam_discovery_adapter.dylib" \
     "$INTEL_BUILD/libobelisk_steam_discovery_adapter.dylib" -output "$ADAPTER"
+# Its own name is the path it was built at, a folder of whoever builds: nothing links to it by name, a launch loads it by its path.
+/usr/bin/install_name_tool -id @rpath/libobelisk_steam_discovery_adapter.dylib "$ADAPTER"
+# (That ends the linker's signature, without which Apple silicon loads nothing. The real one comes below.)
+/usr/bin/codesign --force --sign - "$ADAPTER"
 cp "$PROJECT_ROOT/LICENSE" "$STAGE/LICENSE"
 
 # The supervisor runs this Intel-only program with --probe to tell whether Rosetta is installed, before a game
