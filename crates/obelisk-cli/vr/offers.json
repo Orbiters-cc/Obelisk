@@ -3,9 +3,9 @@
     "name": "runtime",
     "version": "0.2.0",
     "address": "https://github.com/Orbiters-cc/Obelisk/releases/download/vr-0.2.0/Obelisk-VR-0.2.0.tar.zst",
-    "size": 2817833,
-    "sha256": "9fd99b65b0c8daa6d6899d151edc20613c94ceb522999c7a7283f9da0d37a7fc",
-    "manifest": "467dda8ac9a27755276e24bed6882f23a580c9f02892c62878599d078a3f77a0"
+    "size": 2828067,
+    "sha256": "70691312541827300ef917fb88ff503b93720f451d200c1251bfe5940e199ef9",
+    "manifest": "f7b19daaaa4ae61462fc2b5b1e934cac8e43e63ac381be269e15984c45c08efb"
   },
   "openvr": {
     "name": "openvr",
