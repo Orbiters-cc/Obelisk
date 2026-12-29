@@ -289,7 +289,7 @@ fn a_launch_in_vr_that_lacks_something_starts_and_reaches_nothing() {
         store: &store,
         out: &out,
     };
-    let refused = run(steam.play(438100, None, Vec::new(), None, true, HostFeatures::default(), Some(crate::arguments::Link::Cable))).unwrap_err();
+    let refused = run(steam.play(438100, None, Vec::new(), None, true, HostFeatures::default(), Some(crate::arguments::Shown::default()))).unwrap_err();
     assert_eq!(refused.code, crate::failure::VR_NOT_INSTALLED);
     assert!(out.events().is_empty());
 }

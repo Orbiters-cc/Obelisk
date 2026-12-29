@@ -2,7 +2,7 @@
 //! saved session signs the account in, its Game sessions recover what a
 //! previous run left, its installations open, and an action runs on them.
 use crate::{
-    arguments::{Guard, Link, Login},
+    arguments::{Guard, Login, Shown},
     credentials::{self, CredentialStore, Saved},
     events::{Event, GuardMethod, Sink},
     failure::{
@@ -470,7 +470,7 @@ impl Steam<'_> {
         render_percent: Option<u32>,
         saved_arguments: bool,
         host: HostFeatures,
-        vr: Option<Link>,
+        vr: Option<Shown>,
     ) -> Result<(), Failure> {
         let saved = credentials::signed_in(self.store)?;
         if steam_id.is_some_and(|expected| expected != saved.steam_id) {
@@ -496,8 +496,8 @@ impl Steam<'_> {
             });
         }
         let mut stops = vr.map(|_| Stops::new()).transpose()?;
-        if let (Some(stops), Some(link)) = (&mut stops, vr) {
-            crate::vr::look(self.places, link, stops).await?;
+        if let (Some(stops), Some(shown)) = (&mut stops, vr) {
+            crate::vr::look(self.places, shown.link, stops).await?;
         }
         self.tell(Event::Preparing { app_id });
         let session = self.connect(&saved).await?;
@@ -546,10 +546,10 @@ impl Steam<'_> {
         }
         let install = Path::new(&installed.directory);
         let mut headset = None;
-        if let (Some(stops), Some(link)) = (&mut stops, vr) {
+        if let (Some(stops), Some(shown)) = (&mut stops, vr) {
             let game = game_runtime::profile::Game::Steam { app_id };
             crate::vr::offered(&self.places.library, game, install)?;
-            headset = Some(crate::vr::begin(self.places, link, stops, self.out).await?);
+            headset = Some(crate::vr::begin(self.places, shown, stops, self.out).await?);
         }
         crate::engine::announce_switch(self.places, self.out, app_id, Some(install));
         installations.launch(installed.id.clone());

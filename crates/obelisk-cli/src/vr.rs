@@ -10,7 +10,7 @@ mod wifi;
 mod world;
 
 use crate::{
-    arguments::{Link, Vr},
+    arguments::{Link, Shown, Vr},
     events::{Event, Sink, Throttle, VrPack, VrTools, VrWifi},
     failure::{
         CANCELLED, Failure, GAME_RUNNING, HEADSET_APP_MISSING, HEADSET_OFFLINE, NO_HEADSET, NOT_PAIRED, NO_SPACE, REFUSED_BY_HEADSET, SEVERAL_HEADSETS, UNAUTHORIZED,
@@ -155,8 +155,8 @@ pub async fn run(command: Vr, places: &Places, out: &dyn Sink) -> Result<(), Fai
             out.emit(Event::VrDone);
             Ok(())
         }
-        Vr::Try { seconds, link } => world::show(places, seconds, link, out).await,
-        Vr::Serve { folder, link } => session::serve(places, &folder, link, out).await,
+        Vr::Try { seconds, shown } => world::show(places, seconds, shown, out).await,
+        Vr::Serve { folder, shown } => session::serve(places, &folder, shown, out).await,
     }
 }
 
@@ -326,11 +326,11 @@ pub fn offered(library: &Path, game: Game<'_>, install: &Path) -> Result<(), Fai
 
 /// Starts the session, waits for the headset, and has the one game this
 /// process launches next shown there.
-pub async fn begin(places: &Places, link: Link, stops: &mut Stops, out: &dyn Sink) -> Result<Session, Failure> {
+pub async fn begin(places: &Places, shown: Shown, stops: &mut Stops, out: &dyn Sink) -> Result<Session, Failure> {
     stops.hold(true);
     let offers = packs::offers();
     let (runtime, openvr) = (offers.runtime.place(places), offers.openvr.place(places));
-    let session = Session::connect(places, link, stops, out).await?;
+    let session = Session::connect(places, shown, stops, out).await?;
     launch_settings::ask_vr(game_runtime::vr::Vr {
         session: session.folder().to_owned(),
         layer: openvr.join("bin/vrclient_x64.dll"),

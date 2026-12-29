@@ -25,6 +25,8 @@ This file is the contract a program is written against. Tests in `crates/obelisk
 
 ## State of this build
 
+0.1.20 mends a picture on the headset that stood still for good some time after a start: the engine's render server forgot the program that shows the game when another reader of [shared textures](#what-a-launch-can-ask-of-the-engine) hung up at the wrong moment. Of the engine's files only the two render servers change (Orbiters-cc/neptune tag `orbiters-cli-0.1.20`), and only in that; the VR package 0.2.1 also notices by itself and connects again. Over Wi-Fi the bitrate no longer falls to a tenth for a few lost packets. New is `--vr-quality` ([VR](#vr)); `play_options` names it. **A start with `--vr` that does not name one has more pixels than in 0.1.19**, whose picture is `smooth`.
+
 0.1.19 leaves `--no-vr` out of a launch with `--vr`: Steam's default launch option of VRChat has it, so that VRChat started flat while the headset waited. Everything else, the VR package 0.2.0 and the engine's files are 0.1.18's. The pairing and the link over Wi-Fi were used with a real Quest Pro.
 
 0.1.18 adds a second way to the headset beside the USB cable: Wi-Fi, to an app of our own from Meta's store, for a headset without developer mode ([VR](#vr)). `vr wifi pair` pairs a headset once with the six digits it shows, `vr wifi forget` ends that, `vr install --link wifi` brings the parts without Google's tools, and `steam play --vr --vr-link wifi` plays; `play_options` names `--vr-link`, `vr status` has `links` and `wifi`. Everything between the two is encrypted (DTLS 1.3) and nothing is open on the network unless a pairing or a Wi-Fi launch was asked for. The cable stays what every command means that does not say otherwise, with the same arguments, events and codes as in 0.1.17. The VR package is 0.2.0 (`vr status` calls 0.1.0 an update, as it does after every release). The engine's files are 0.1.17's, byte for byte. Checked with a stand-in headset on one Mac; not yet with a real headset over Wi-Fi.
@@ -154,7 +156,7 @@ It runs the game's Transfer through the app's download queue whatever is install
 
 It needs a signed-in account and `obelisk-steam-host`, and ends with `busy` while a game runs.
 
-### `steam play <app_id> [--steam-id <id>] [--render-percent <1..100>] [--no-saved-arguments] [--free-pointer] [--shared-textures] [--vr [--vr-link <way>]] [-- <argument>...]`
+### `steam play <app_id> [--steam-id <id>] [--render-percent <1..100>] [--no-saved-arguments] [--free-pointer] [--shared-textures] [--vr [--vr-link <way>] [--vr-quality <quality>]] [-- <argument>...]`
 
 Starts the installed Windows build as the app's Play does and stays attached until its Game session is finished:
 
@@ -175,9 +177,11 @@ Starts the installed Windows build as the app's Play does and stays attached unt
 
 `--vr-link wifi` (from 0.1.18, only together with `--vr`) shows it on the paired headset in the same Wi-Fi instead of the one at the cable, which `--vr-link cable` names and is what `--vr` alone means: see [VR](#over-wi-fi). It asks for no cable, no `adb` and none of their codes, and fails with `not_paired` while no headset is.
 
+`--vr-quality` (from 0.1.20, only together with `--vr`) is `smooth`, `balanced` (what `--vr` alone means) or `sharp`: how many pixels the picture on the headset has, for this launch only: see [VR](#the-picture). `--render-percent` has nothing to do with it: that is the window on the Mac's screen.
+
 `--vr` (from 0.1.17) shows the game on the headset at the USB cable: see [VR](#vr). Before anything is started it fails with `vr_not_installed`, `vr_update_needed`, `no_headset`, `headset_offline`, `unauthorized`, `several_headsets`, `unsupported_headset`, `headset_app_missing`, `vr_busy` or, for a game whose launch settings name another engine or D3DMetal, `vr_unavailable`. [`vr`](#vr-1) events tell where the headset stands; the game starts only once it is connected, so that of the game's own events only `preparing` comes before `connected`. SIGTERM gives such a start up for as long as its game does not run: within 3 seconds nothing of it is left, no game comes, and the command fails with `cancelled`. Once the game runs the signal ends the command alone, as for every start.
 
-All six come before `--`, in any order.
+All of them come before `--`, in any order.
 
 The arguments after `--` start the game after Steam's own, the game profile's and those kept in its launch settings (unless `--no-saved-arguments`), where the app's Launch Settings arguments go. Each is passed as it is given, never split or joined, and none is kept: the next launch does not have them. They are written to the head of the game's log, so pass no secret there.
 
@@ -229,9 +233,9 @@ From 0.1.18. Pairs the headset whose app shows a code, for later starts over Wi-
 
 From 0.1.18. Forgets the paired headset of that `id` (see [`vr_status`](#vr_status)), or all of them, then `done`. It gets in no more, and shows a code the next time it looks for this Mac to pair with. `vr_busy` or `game_running` while VR is at work.
 
-### `vr try [--seconds <n>] [--link <way>]`
+### `vr try [--seconds <n>] [--link <way>] [--quality <quality>]`
 
-Shows a small world of Obelisk's own on the headset for that long (5 to 3600 seconds, 120 without it), started as a game is, on the same engine: no Steam account and no game take part. `--link wifi` is `--vr-link wifi` of `steam play`. It tells what `steam play --vr` tells, with the `app_id` 0.
+Shows a small world of Obelisk's own on the headset for that long (5 to 3600 seconds, 120 without it), started as a game is, on the same engine: no Steam account and no game take part. `--link wifi` is `--vr-link wifi` of `steam play`, `--quality` its `--vr-quality`. It tells what `steam play --vr` tells, with the `app_id` 0.
 
 ### `vr remove`
 
@@ -259,8 +263,8 @@ Saves the preference and tells [`settings`](#settings). From 0.1.16 neither sett
 | `keychain` | string | `ok`, or `unavailable` when the Keychain could not be read. |
 | `voile` | object | `installed` (string or null): selected release or, if absent, the unsupported release found on disk. From 0.1.16 `supported` names the pinned release and `available_but_unsupported` lists newer, non-withdrawn release and beta tags in the cached feed, empty without a feed. `repair_pending` (boolean, from 0.1.16) is true when the managed Linux engine is missing, unsupported or not verified as current with its required DXMT files. A Linux development runtime or an unavailable lock alone does not call for repair. `prereleases` is the saved preference. `keyboard_layout` (string or null): `mac` (all five current files), `pending` (known files to update), `us` (unmanaged or unknown files, not permission to launch a released engine), null without an engine. `engine_files` (array or null, from 0.1.6): each engine file of this build, `path` (in the Linux engine) and `state`: `voile` (the release's own), `ours` (this build's), `ours-earlier` (from 0.1.7: a file an earlier build of this program put there, replaced at the next launch on the engine like the release's own), `other` (neither), `unreadable` (from 0.1.8: there but it cannot be read; no game starts until it can): what is in place now, file by file, whatever `keyboard_layout` sums up. Null without a Linux engine. |
 | `helpers` | object | `directory` (string), `found` (boolean: every helper a launch needs is there), `missing` (array of file names), `rosetta_helper` (boolean: `Obelisk Rosetta.app` is beside the folder). |
-| `play_options` | array of strings or absent | From 0.1.15, option spellings. From 0.1.16 always `--steam-id`, `--render-percent`, `--no-saved-arguments`; additionally `--free-pointer`, `--shared-textures` and, from 0.1.17, `--vr` only for the supported Linux runtime with all five current SHA-256s and required DXMT files, checked under the shared library lock. If the lock is absent or unavailable, neither is advertised. This is engine capability, not a game's graphics choice. |
-| `play_options_after_repair` | array of strings or null | From 0.1.16, when `voile.repair_pending` is true: `--steam-id`, `--render-percent`, `--no-saved-arguments`, `--free-pointer`, `--shared-textures`, from 0.1.17 `--vr`. Otherwise null. This forecasts a successful repair, not whether one will succeed or which features a particular game will use. |
+| `play_options` | array of strings or absent | From 0.1.15, option spellings. From 0.1.16 always `--steam-id`, `--render-percent`, `--no-saved-arguments`; additionally `--free-pointer`, `--shared-textures` from 0.1.17 `--vr`, from 0.1.18 `--vr-link` and from 0.1.20 `--vr-quality` only for the supported Linux runtime with all five current SHA-256s and required DXMT files, checked under the shared library lock. If the lock is absent or unavailable, neither is advertised. This is engine capability, not a game's graphics choice. |
+| `play_options_after_repair` | array of strings or null | From 0.1.16, when `voile.repair_pending` is true: `--steam-id`, `--render-percent`, `--no-saved-arguments`, `--free-pointer`, `--shared-textures`, from 0.1.17 `--vr`, from 0.1.18 `--vr-link`, from 0.1.20 `--vr-quality`. Otherwise null. This forecasts a successful repair, not whether one will succeed or which features a particular game will use. |
 
 ### `challenge`
 
@@ -641,9 +645,21 @@ A Windows game asks SteamVR's `openvr_api.dll` for a headset. Here that library,
 
 **The session** is a process of its own (`obelisk-cli vr serve`, which only this program starts): the headset goes on when the command that started the game is gone, and everything of it ends with the game. A cable that was pulled can go back in: the game waits. The Mac does not fall asleep meanwhile. Sound stays the Mac's, and the headset's microphone is not used.
 
-**For trials**, three variables of this program's environment: `OBELISK_VR_HOST`, more words for `vrhost` over its own (`eye=1440x1584 size=0.7 metalfx=1 divide=auto hz=72 photon=40`; `size` is the share of the eye's size a game draws, `divide` 1 or 2 for 72 or 36 pictures a second instead of `auto`); `OBELISK_VR_SOURCE`, an address the packages come from instead (their SHA-256 stay the same); `OBELISK_VR_ADB`, another program in `adb`'s place.
+**For trials**, three variables of this program's environment: `OBELISK_VR_HOST`, more words for `vrhost` over its own (`eye=1632x1792 size=0.7 metalfx=1 divide=auto hz=72 photon=40`; an `eye` other than the quality's is not sent any larger; `size` is the share of the eye's size a game draws, `divide` 1 or 2 for 72 or 36 pictures a second instead of `auto`); `OBELISK_VR_SOURCE`, an address the packages come from instead (their SHA-256 stay the same); `OBELISK_VR_ADB`, another program in `adb`'s place.
 
 Tested without a headset and without a game of anybody's: `tools/check_cli.py` of the VR package's sources goes the whole way with a stand-in `adb`, a stand-in for the headset's app that speaks its protocol, and `vr try`'s world on the engine.
+
+### The picture
+
+`--vr-quality` of a launch (from 0.1.20):
+
+| | Sent, an eye | Drawn by the game, an eye | At most, over the cable | At most, over Wi-Fi |
+| --- | --- | --- | --- | --- |
+| `smooth` | 1440 x 1584 | 1008 x 1108 | 120 Mbit/s | 80 Mbit/s |
+| `balanced` | 1632 x 1792 | 1142 x 1254 | 150 Mbit/s | 100 Mbit/s |
+| `sharp` | 1808 x 1984 | 1536 x 1686 | 180 Mbit/s | 120 Mbit/s |
+
+MetalFX makes the one of the other. `smooth` is what 0.1.19 showed. The frame rate is the game's own affair: a picture that does not get ready in time halves it (72 to 36), so on a busy world `sharp` may show fewer pictures a second than `balanced`. It counts for one launch and cannot change while the game runs.
 
 ### Over Wi-Fi
 
@@ -653,7 +669,7 @@ From 0.1.18, with `--vr-link wifi`: for a headset without a cable and without de
 
 **Who gets in.** Only a headset that was paired: its app shows six digits, and the person types them on the Mac. They go into SPAKE2+ inside TLS 1.3, so what passes on the network gives nobody a code to try at leisure: each guess takes a connection, and three wrong ones change the code. Both sides then keep a random key of 256 bits, here in the library's `VR/wifi/paired`, readable by this user alone. A session is DTLS 1.3 with that key: encrypted, authenticated both ways, with no use to who learns the key later. Who has none gets nothing of a session, not a picture and not an answer but that this Mac is there. A session has one headset; another paired one is told that the Mac is in use. The cryptography is BoringSSL's.
 
-**The app** is opened by the person: `open_the_app` comes at once. A headset that is lost comes back by itself: `lost`, then `back`. The picture has 80 Mbit/s at most, less where the network does not carry it.
+**The app** is opened by the person: `open_the_app` comes at once. A headset that is lost comes back by itself: `lost`, then `back`. The picture has the most Mbit/s its [quality](#the-picture) names. Where more than a few of a hundred packets are lost it gets less, but not under 35 while pictures arrive in time, and it comes back within seconds.
 
 **For trials**, `OBELISK_VR_LINK=loopback` keeps `vrlink` on 127.0.0.1: nothing of a network, and no question of macOS. `tools/check_wifi.py` of the VR package's sources goes the whole way so, with a stand-in for the headset's app that uses its own code for the link.
 

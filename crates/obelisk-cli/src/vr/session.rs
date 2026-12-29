@@ -12,7 +12,7 @@
 //! counts as an `end` too, unless the game was started and only has to appear.
 use super::{adb::Adb, adb::State, lock_file, packs, wifi::{self, Told}};
 use crate::{
-    arguments::Link,
+    arguments::{Link, Quality, Shown},
     events::{Event, Sink, VrState},
     failure::{Failure, VR_FAILED, VR_NO_CONNECTION},
     places::Places,
@@ -31,32 +31,43 @@ use tokio::{
     sync::{mpsc, watch},
 };
 
-/// How VRChat is shown unless a trial says otherwise: 1440x1584 an eye on
-/// the headset, of which the game draws 0.7 a side (1008x1108), made larger
-/// with MetalFX; 72 pictures a second, or every second one when the game does
-/// not keep up; one frame ahead; 40 ms from a frame's start to its light.
-const HOST: [&str; 9] = ["live=1", "sink=oxr", "eye=1440x1584", "size=0.7", "metalfx=1", "divide=auto", "hz=72", "ahead=1", "photon=40"];
+/// How a game is shown unless a trial says otherwise, beside its [`Picture`]:
+/// 72 pictures a second, or every second one when the game does not keep up;
+/// one frame ahead; 40 ms from a frame's start to its light.
+const HOST: [&str; 7] = ["live=1", "sink=oxr", "metalfx=1", "divide=auto", "hz=72", "ahead=1", "photon=40"];
+
+/// The size of an eye's picture as it is sent, the share of it a side that
+/// the game draws (MetalFX makes the rest), and the most Mbit/s it gets.
+struct Picture {
+    eye: (u32, u32),
+    size: f32,
+    cable: u32,
+    wifi: u32,
+}
+
+fn picture(quality: Quality) -> Picture {
+    match quality {
+        Quality::Smooth => Picture { eye: (1440, 1584), size: 0.7, cable: 120, wifi: 80 },
+        Quality::Balanced => Picture { eye: (1632, 1792), size: 0.7, cable: 150, wifi: 100 },
+        Quality::Sharp => Picture { eye: (1808, 1984), size: 0.85, cable: 180, wifi: 120 },
+    }
+}
+
+/// The streaming server's settings; what is not said is its default. A cable
+/// carries whatever it is given, and the server listens for it alone; Wi-Fi
+/// carries less, and not always the same.
+fn settings(shown: Shown) -> String {
+    let Picture { eye: (width, height), cable, wifi, .. } = picture(shown.quality);
+    let way = match shown.link {
+        Link::Cable => format!("bitrate_mbps = {cable}\nabr_mode = \"off\"\ntransport = \"usb_adb\"\n"),
+        // A picture's packets go out over 4 ms, a whole one's over 8: at once, a router drops the last of them.
+        Link::Wifi => format!("bitrate_mbps = {wifi}\nabr_mode = \"bitrate\"\ntransport = \"wifi\"\nsend_pacing_ms = 4.0\nsend_pacing_keyframe_ms = 8.0\n"),
+    };
+    format!("[streaming]\nrender_device = \"custom\"\ncustom_render_width = {width}\ncustom_render_height = {height}\n{SETTINGS}{way}{LOGGING}")
+}
 /// For trials: more of `vrhost`'s arguments, over these.
 const TRIAL: &str = "OBELISK_VR_HOST";
-/// 120 Mbit/s goes through every USB cable; the server listens for it alone.
-const CABLE: &str = "\
-bitrate_mbps = 120
-abr_mode = \"off\"
-transport = \"usb_adb\"
-";
-/// Wi-Fi carries less, and not always the same.
-const WIFI: &str = "\
-bitrate_mbps = 80
-abr_mode = \"bitrate\"
-transport = \"wifi\"
-";
-/// The streaming server's settings with one of these: what is not said is its
-/// default.
 const SETTINGS: &str = "\
-[streaming]
-render_device = \"custom\"
-custom_render_width = 1440
-custom_render_height = 1584
 resolution_scale = 1.0
 encoder_preset = \"speed\"
 refresh_rate_hz = 72
@@ -89,7 +100,7 @@ enum News {
 }
 
 /// The session's process.
-pub async fn serve(places: &Places, folder: &Path, link: Link, out: &dyn Sink) -> Result<(), Failure> {
+pub async fn serve(places: &Places, folder: &Path, shown: Shown, out: &dyn Sink) -> Result<(), Failure> {
     let mut ends = signal(SignalKind::terminate())?;
     let mut hangs = signal(SignalKind::hangup())?;
     let alone = lock_file(places, super::RUNNING)?;
@@ -97,13 +108,13 @@ pub async fn serve(places: &Places, folder: &Path, link: Link, out: &dyn Sink) -
     if changes.try_lock_shared().is_err() || alone.try_lock().is_err() {
         return Err(super::busy());
     }
-    let adb = match link {
+    let adb = match shown.link {
         Link::Cable => Some(Adb::open(places).await?.ok_or_else(super::not_installed)?),
         Link::Wifi => None,
     };
     let reach = adb.as_ref();
     let told = tokio::select! {
-        told = session(places, folder, reach, out) => told,
+        told = session(places, folder, reach, shown, out) => told,
         _ = ends.recv() => { put_away(reach).await; Ok(()) }
         _ = hangs.recv() => { put_away(reach).await; Ok(()) }
     };
@@ -131,7 +142,7 @@ async fn put_away(adb: Option<&Adb>) {
 }
 
 /// The headset is reached through `adb`, or over Wi-Fi without it.
-async fn session(places: &Places, folder: &Path, adb: Option<&Adb>, out: &dyn Sink) -> Result<(), Failure> {
+async fn session(places: &Places, folder: &Path, adb: Option<&Adb>, shown: Shown, out: &dyn Sink) -> Result<(), Failure> {
     let tell = |state, figures: Option<(u32, u32)>| {
         let (fps, rate) = figures.unzip();
         out.emit(Event::Vr { state, fps, rate });
@@ -139,7 +150,7 @@ async fn session(places: &Places, folder: &Path, adb: Option<&Adb>, out: &dyn Si
     tell(VrState::Starting, None);
     let (send, mut news) = mpsc::unbounded_channel();
     let home = places.vr().join("home");
-    let mut host = host(places, &home, folder, if adb.is_some() { CABLE } else { WIFI }, &send)?;
+    let mut host = host(places, &home, folder, shown, &send)?;
     listen(&send);
     tokio::spawn(follow_server(home.join(SERVER).join("oxrsys-runtime.log"), send.clone()));
     // Looked at while the app is not there; adb's slowness holds up nothing else.
@@ -273,16 +284,19 @@ fn figures_of(line: &str) -> Option<(u32, u32)> {
 /// Starts `vrhost`, which starts the streaming server in itself: with a home
 /// of its own, so that nothing of it is read or registered elsewhere. It ends
 /// by itself once this process is gone.
-fn host(places: &Places, home: &Path, folder: &Path, way: &str, send: &mpsc::UnboundedSender<News>) -> Result<Child, Failure> {
+fn host(places: &Places, home: &Path, folder: &Path, shown: Shown, send: &mpsc::UnboundedSender<News>) -> Result<Child, Failure> {
     let runtime = packs::offers().runtime.whole(places).map_err(super::changed)?;
     let settings = home.join(SERVER);
     let _ = fs::remove_dir_all(home);
     fs::create_dir_all(&settings)?;
-    fs::write(settings.join("oxrsys-runtime.toml"), [SETTINGS, way, LOGGING].concat())?;
+    fs::write(settings.join("oxrsys-runtime.toml"), self::settings(shown))?;
     let mut log = fs::File::create(home.join("vrhost.log"))?;
     let trial = std::env::var(TRIAL).unwrap_or_default();
+    let Picture { eye, size, .. } = picture(shown.quality);
     let mut host = Command::new(runtime.join("bin/vrhost"))
         .args(HOST)
+        .arg(format!("eye={}x{}", eye.0, eye.1))
+        .arg(format!("size={size}"))
         .arg(format!("link={}", folder.join("vr-link").display()))
         .arg(format!("publish={}", folder.join("shared").display()))
         .arg(format!("out={}", home.display()))
@@ -410,7 +424,7 @@ pub struct Session {
 impl Session {
     /// Starts it and waits until the headset is connected, telling `out` what
     /// its wearer has to do. Whatever ends this process meanwhile ends it.
-    pub async fn connect(places: &Places, link: Link, stops: &mut Stops, out: &dyn Sink) -> Result<Self, Failure> {
+    pub async fn connect(places: &Places, shown: Shown, stops: &mut Stops, out: &dyn Sink) -> Result<Self, Failure> {
         // Short: a socket's path has 104 bytes.
         let folder = tempfile::Builder::new().prefix("obelisk-vr-").tempdir()?.keep();
         let mut process = Command::new(std::env::current_exe()?)
@@ -418,7 +432,7 @@ impl Session {
             .arg(&places.library)
             .args(["vr", "serve"])
             .arg(&folder)
-            .args(["--link", link.word()])
+            .args(["--link", shown.link.word(), "--quality", shown.quality.word()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .process_group(0)
